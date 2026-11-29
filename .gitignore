@@ -1,38 +1,54 @@
-# ===== 数据（最重要，绝不能提交）=====
-data/
-*.db
-*.db.bak*
-*.bak
-*.bak_before_*
-backups/
+# ===========================================
+# 这个目录里混了很多历史项目 / 临时文件。
+# 只认这个知识库项目自己的文件，其余一律忽略。
+# ===========================================
 
-# ===== 构建产物 =====
-build/
+# 先全部忽略
+*
+
+# ---- 允许：项目源码 ----
+!kb_core.py
+!kb_view.py
+!kb_export.py
+!kb_repeat.py
+!kb_seed.py
+!kb_backup.py
+!kb_app.py
+!kb_setup.iss
+!icon.ico
+
+# ---- 允许：界面包 ----
+!kb_gui_pkg/
+!kb_gui_pkg/**
+
+# ---- 允许：测试 ----
+!tests/
+!tests/**
+
+# ---- 允许：项目文档 ----
+!.gitignore
+!README.md
+!LICENSE
+
+# ---- 允许：docs 和 .github（如果以后加）----
+!docs/
+!docs/**
+!.github/
+!.github/**
+
+# ===========================================
+# 明确排除（即使上面的规则放过，也不要这些）
+# ===========================================
+data/
 dist/
+build/
 发行版/
 installer/
-*.spec
-
-# ===== 临时文件 =====
 _kb_tmp/
 __pycache__/
 *.py[cod]
-*$py.class
-.pytest_cache/
-.venv/
-venv/
-
-# ===== 截图和临时脚本（开发时用的）=====
-_shot_*.py
-_clean_*.py
-_check_*.py
-_list_tables.py
-ui_*.png
-_*.png
-
-# ===== 编辑器/系统 =====
-.vscode/
-.idea/
-Thumbs.db
-desktop.ini
-.DS_Store
+*.db
+*.db.bak*
+*.bak
+*.exe
+*.spec
