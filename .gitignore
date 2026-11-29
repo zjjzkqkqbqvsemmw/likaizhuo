@@ -1,0 +1,38 @@
+# ===== 数据（最重要，绝不能提交）=====
+data/
+*.db
+*.db.bak*
+*.bak
+*.bak_before_*
+backups/
+
+# ===== 构建产物 =====
+build/
+dist/
+发行版/
+installer/
+*.spec
+
+# ===== 临时文件 =====
+_kb_tmp/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+
+# ===== 截图和临时脚本（开发时用的）=====
+_shot_*.py
+_clean_*.py
+_check_*.py
+_list_tables.py
+ui_*.png
+_*.png
+
+# ===== 编辑器/系统 =====
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store
