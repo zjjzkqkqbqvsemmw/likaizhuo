@@ -7,6 +7,56 @@
 ![SQLite](https://img.shields.io/badge/DB-SQLite-green)
 ![License](https://img.shields.io/badge/License-MIT-yellow)
 
+## 下载
+
+👉 **[下载安装包（Windows）](../../releases/latest)**
+
+---
+
+## 界面
+
+### 首页
+
+统计卡片 + 今天要做 / 接下来，上下各占一半。
+
+![首页](docs/home.png)
+
+### 词条
+
+分类栏用集合运算筛选，结果按「有关联 / 无关联」分组。
+
+![词条](docs/item.png)
+
+### 笔记
+
+左侧列表，右侧 Markdown 正文，`[[引用]]` 可点开，下方列出附件。
+
+![笔记](docs/note.png)
+
+### 日程
+
+时间四层筛选（年 / 季 / 月 / 日）+ 范围，支持重复规则和提醒。
+
+![日程](docs/schedule.png)
+
+### 经历
+
+卡片式，时间按粒度显示（日 / 月 / 年）。
+
+![经历](docs/experience.png)
+
+### 运行
+
+左侧脚本列表，右侧代码和输出预览，双击放大。
+
+![运行](docs/run.png)
+
+### 编辑表单
+
+统一的新建 / 编辑界面，带关联选择和删除。
+
+![编辑表单](docs/edit-form.png)
+
 ---
 
 ## 核心想法
