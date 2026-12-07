@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """经历页：时间视图（日/月/季/年） + 卡片列表
 
 日历折叠，默认直接看列表；展开后可按日、月、季、年筛选。
@@ -49,6 +49,8 @@ class ExperiencePage(Page):
                            empty_text='这个时间段没有经历',
                            id_key=lambda k: k)
         self.tv.pack(fill='both', expand=True)
+        # 经历卡片高度不一：固定每页 15 条，超出靠滚动看
+        self.tv.pager.FIXED = 15
 
     # ---------- 数据 ----------
     def _records(self):
@@ -105,9 +107,6 @@ class ExperiencePage(Page):
                 side='left', padx=(0, 10))
         tk.Label(head, text=a['name'], bg=th.soft, fg=th.fg,
                  font=(FONT, F11, 'bold')).pack(side='left')
-        if a.get('place'):
-            label(head, '· ' + a['place'], th, size=F9, bg=th.soft).pack(
-                side='left', padx=(8, 0))
 
         tb.Button(head, text='复制', bootstyle=LINK,
                   command=lambda k=key: self.app.copy_experience(k),

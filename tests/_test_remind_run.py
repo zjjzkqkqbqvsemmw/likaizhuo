@@ -26,16 +26,21 @@ def check(label, got, want):
         bad += 1
 
 
-# 用数据库副本，避免污染真实数据
+# 用数据库副本，避免污染真实数据（分库结构：复制整个 kb/ 目录）
 import shutil
 import kb_core
-SRC = kb_core.DB_PATH
-TMPDB = os.path.join(HERE, '_kb_tmp', 'remind_test.db')
-os.makedirs(os.path.dirname(TMPDB), exist_ok=True)
-shutil.copyfile(SRC, TMPDB)
+SRC = os.path.join(os.path.dirname(kb_core.DATA_DIR), 'data', 'kb')
+if not os.path.isdir(SRC):
+    SRC = os.path.join(kb_core.DATA_DIR, 'kb')
+TMPDIR = os.path.join(HERE, '_kb_tmp', 'remind_test')
+shutil.rmtree(TMPDIR, ignore_errors=True)
+os.makedirs(TMPDIR, exist_ok=True)
+if os.path.isdir(SRC):
+    shutil.copytree(SRC, os.path.join(TMPDIR, 'kb'))
+TMPDB = os.path.join(TMPDIR, 'kb.db')
 
 root = kb_gui.create_root()
-app = kb_gui.App(root, TMPDB)
+app = kb_gui.App(root, TMPDIR)
 root.update()
 
 # ---------- 运行代码 ----------
@@ -80,7 +85,7 @@ past = (datetime.datetime.now() - datetime.timedelta(minutes=5)
 future = (datetime.datetime.now() + datetime.timedelta(days=2)
           ).strftime('%Y-%m-%d %H:%M')
 
-k1, k2 = sched['周三体检'], sched['周五团建']
+k1, k2 = sched['周三体检'], sched['周末买菜']
 app.kb.update_item(k1, time=past)
 app.kb.update_item(k2, time=future)
 app.kb.reload()
@@ -88,7 +93,7 @@ app.kb.reload()
 due = app.kb.due_schedules()
 names = [a['name'] for a in due]
 check('过期的被识别', '周三体检' in names, True)
-check('未到点的不提醒', '周五团建' in names, False)
+check('未到点的不提醒', '周末买菜' in names, False)
 
 # 标记后不再提醒
 app.kb.mark_reminded(k1)

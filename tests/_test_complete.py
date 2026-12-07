@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """测试日程完成 → 转为经历"""
 import datetime
 import os
@@ -31,9 +31,8 @@ db = os.path.join(tmp, 'kb.db')
 kb = kb_core.KB(db)
 
 food = kb.add_item('食物', 'item')
-place_txt = '市第一医院'
 k = kb.add_item('周三体检', 'schedule', '空腹，带体检表',
-               '2026-12-09 08:00', place_txt)
+               '2026-12-09 08:00', )
 kb.add_relation(k, food)
 kb.reload()
 
@@ -53,11 +52,9 @@ if exp_key:
     print('\n生成的新经历:')
     print('  名字:', e['name'])
     print('  时间:', e['time'])
-    print('  地点:', e['place'])
     print('  正文:', e['content'])
     check('名字一致', e['name'], '周三体检')
     check('时间取日期', e['time'], '2026-12-09')
-    check('地点一致', e['place'], '市第一医院')
     check('正文一致', e['content'], '空腹，带体检表')
     # 关联
     rels = kb.rel.get(exp_key, set())

@@ -43,7 +43,9 @@ NAV = [('home', HOME_ICON, '首页')] + [
     ({T_ITEM: 'item', T_NOTE: 'note', T_SCHEDULE: 'schedule',
       T_EXPERIENCE: 'experience', T_RUN: 'run'}[t], TYPE_ICON[t],
      TABLE_LABEL[t]) for t in ALL_TABLES] + [
-    ('split', '✂', '分屏')]
+    ('attach', '📎', '附件'),
+    ('table', '▦', '数据表'),
+    ('split', '✂', '创建')]
 
 
 class App:
@@ -356,8 +358,34 @@ class App:
             r['cnt'].configure(text=n,
                                fg='#c9dbff' if on else th.muted)
 
+        # 其余页面（创建/附件/数据表）：只看高亮，附件额外显示数量
+        extra = {'attach': self._attach_count(),
+                 'table': '',
+                 'split': ''}
+        for pid, cnt in extra.items():
+            r = self.nav_rows.get(pid)
+            if not r:
+                continue
+            on = (pid == self.current_page)
+            bg = th.accent if on else th.soft
+            for w in (r['row'], r['body'], r['icon'], r['name'], r['cnt']):
+                w.configure(bg=bg)
+            r['name'].configure(fg='#ffffff' if on else th.fg,
+                                font=(FONT, F11, 'bold' if on else 'normal'))
+            r['icon'].configure(fg='#ffffff' if on else th.muted)
+            r['cnt'].configure(text=str(cnt),
+                               fg='#c9dbff' if on else th.muted)
+
         self.foot_lbl.configure(
             text='素材 %d · 关联 %d' % (total, len(self.kb._rel_rows)))
+
+    def _attach_count(self):
+        """附件总数。"""
+        try:
+            return self.kb.con.execute(
+                'SELECT COUNT(*) FROM kb_attachment').fetchone()[0]
+        except Exception:
+            return 0
 
     # ================= 刷新 =================
     def refresh(self):
@@ -455,7 +483,7 @@ class App:
         for a in due:
             occ = a.get('_occ')
             when = occ.strftime('%m-%d %H:%M') if occ else a['time']
-            extra = ' · '.join(x for x in (when, a['place']) if x)
+            extra = when
             lines.append('• %s   %s' % (a['name'], extra))
             if a.get('content'):
                 lines.append('    ' + a['content'])
@@ -517,8 +545,6 @@ class App:
             lines.append(raw)
         elif end:
             lines.append('~ %s' % end)
-        if a.get('place'):
-            lines.append(a['place'])
 
         text = '\n'.join(lines)
         if a.get('content'):
@@ -661,7 +687,8 @@ class App:
 
     def reload_kb(self):
         """恢复备份后重建数据并刷新界面。"""
-        self.kb = kb_core.KB(self.kb.path)
+        # 分库结构：用 data_dir 重建（kb.path 是 kb/ 目录，会被误当成 data）
+        self.kb = kb_core.KB(self.kb.data_dir)
         self.s = Session(self.kb)
         for page in self.pages.values():
             page.kb = self.kb

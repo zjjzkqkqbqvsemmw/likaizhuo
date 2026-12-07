@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """数据管理弹窗：备份 / 恢复 / 自动备份"""
 import os
 import time
@@ -193,10 +193,10 @@ class DataDialog(Dialog):
         """启动时自动备份开关（存在库的 meta 里）。"""
         val = '1' if self.auto_var.get() else '0'
         try:
-            self.kb.con.execute(
-                "INSERT INTO kb_meta(k, v) VALUES('auto_backup', ?)"
+            self.kb._meta_con().execute(
+                "INSERT INTO kb_meta.kb_meta(k, v) VALUES('auto_backup', ?)"
                 " ON CONFLICT(k) DO UPDATE SET v=excluded.v", (val,))
-            self.kb.con.commit()
+            self.kb._meta_con().commit()
         except Exception as e:
             # 保存失败要说出来，别让界面显示的和实际不一致
             self.auto_lbl.configure(text='保存失败', fg='#c92a2a')
@@ -212,8 +212,8 @@ class DataDialog(Dialog):
 def auto_backup_on_start(kb):
     """启动时调用：如果开了自动备份，就备份一次。"""
     try:
-        row = kb.con.execute(
-            "SELECT v FROM kb_meta WHERE k='auto_backup'").fetchone()
+        row = kb._meta_con().execute(
+        "SELECT v FROM kb_meta.kb_meta WHERE k='auto_backup'").fetchone()
         if not row or row[0] != '1':
             return None
     except Exception:

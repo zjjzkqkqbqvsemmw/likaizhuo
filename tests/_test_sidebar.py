@@ -27,7 +27,7 @@ app = kb_gui.App(root)
 root.update()
 
 check('启动在首页', app.current_page, 'home')
-check('侧边栏有 7 项', len(app.nav_rows), 7)
+check('侧边栏有 9 项', len(app.nav_rows), 9)
 check('首页显示总数', app.nav_rows['home']['cnt'].cget('text'),
       str(len(app.kb.assets)))
 

@@ -19,10 +19,16 @@ class Pager(tk.Frame):
 
     PER_PAGE = 15
 
-    def __init__(self, parent, page_owner, on_change=None):
+    #: 固定每页条数（设了就不按高度算），None = 自动
+    FIXED = None
+
+    def __init__(self, parent, page_owner, on_change=None, item_h=None):
         self.page_owner = page_owner
         self.theme = page_owner.theme
         self.on_change = on_change
+        # 每条占多高（卡片页面比列表行高，可以自己传）
+        if item_h:
+            self.ITEM_H = item_h
         bg = self.theme.bg
         super().__init__(parent, bg=bg)
 
@@ -40,11 +46,29 @@ class Pager(tk.Frame):
     BAR_H = 40
 
     def per_page(self):
-        """按列表容器当前高度算出这一页能放几条。
+        """按列表容器当前可见高度算出这一页能放几条。
 
-        找不到容器（或还没布局好）时退回 15。
+        · 设了 FIXED 就固定用那个数。
+        · 有滚动容器（canvas）时用 canvas 的可视高度：
+          list_box 在滚动容器里会被内容撑大，不能用来算每页条数。
+        · 没有滚动容器时用 list_box 自己的高度。
+        · 找不到容器（或还没布局好）时退回默认值。
         """
-        box = getattr(self.page_owner, 'list_box', None)
+        if self.FIXED:
+            return int(self.FIXED)
+        owner = self.page_owner
+        # 优先：滚动容器的可视高度
+        canvas = getattr(owner, 'canvas', None)
+        if canvas is not None:
+            try:
+                h = canvas.winfo_height()
+            except Exception:
+                h = 0
+            if h > 40:
+                n = max(3, (h - 40) // self.ITEM_H)
+                return max(2, int(n) - 1)
+
+        box = getattr(owner, 'list_box', None)
         if box is None:
             return self.PER_PAGE
         try:
@@ -52,7 +76,6 @@ class Pager(tk.Frame):
         except Exception:
             return self.PER_PAGE
         if h <= 1:
-            # 还没完成布局，用请求高度估算
             try:
                 h = box.winfo_reqheight()
             except Exception:

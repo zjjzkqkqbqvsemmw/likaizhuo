@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """素材详情窗口（只读）
 
 双击日程时打开，显示全部字段；底部有「编辑」按钮进真正的编辑表单。
@@ -148,10 +148,10 @@ class DetailDialog(Dialog):
             out.append(('重复到', a['repeat_until']))
         if a.get('done'):
             out.append(('状态', '已完成'))
-        if a.get('place'):
-            out.append(('地点', a['place']))
+        if a.get('updated_at'):
+            out.append(('最后修改', a['updated_at']))
         if a.get('lastUsedAt'):
-            out.append(('最后修改', a['lastUsedAt']))
+            out.append(('上次使用', a['lastUsedAt']))
         content = (a.get('content') or '').strip()
         out.append(('正文', content if content else '（空）'))
         return out

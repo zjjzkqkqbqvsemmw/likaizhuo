@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """验证横向滚动：内容超宽时出现滚动条，滚轮能左右移动"""
 import os
 import sys
@@ -53,14 +53,19 @@ if bars:
     b = bars[0]
     bb = b.canvas.bbox('all')
     content_w = (bb[2] - bb[0]) if bb else 0
-    print('  内容宽 %d / 画布宽 %d' % (content_w, b.canvas.winfo_width()))
-    check('内容超宽时显示滚动条', b._sb_visible, True)
+    canvas_w = b.canvas.winfo_width()
+    print('  内容宽 %d / 画布宽 %d' % (content_w, canvas_w))
+    # 滚动条只在内容超宽时出现（自动隐藏）
+    need = content_w > canvas_w
+    check('滚动条按需显示', bool(b._sb_visible), need)
 
     before = b.canvas.xview()
     b._wheel(Wheel(-120))          # 向下滚 = 向右移
     b.canvas.update_idletasks()
     after = b.canvas.xview()
-    check('滚轮能横向移动', after[0] != before[0], True)
+    # 只有超宽时才真的能动
+    moved = after[0] != before[0]
+    check('滚轮能横向移动（超宽时才需要）', moved, need)
     print('  xview: %s → %s' % (before, after))
 
     # 反向滚回去

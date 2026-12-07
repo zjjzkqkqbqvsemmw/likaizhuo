@@ -49,7 +49,7 @@ print('有搜索框:', hasattr(d, 'search_entry'))
 # 搜索测试
 d.search_var.set('学')
 root.update()
-print('\n搜"学" → 卡片数:', len(d.cards), '模式:', [m['name'] for m in d.modes])
+print('\n搜"学" → 卡片数:', len(d.cards), '模式:', [m['name'] for m in d.all_modes])
 d.search_var.set('')
 root.update()
 print('清空搜索 → 卡片数:', len(d.cards))

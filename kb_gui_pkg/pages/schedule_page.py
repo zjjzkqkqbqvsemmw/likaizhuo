@@ -133,9 +133,6 @@ class SchedulePage(Page):
         if rule:
             label(row, '⟳ ' + kb_repeat.describe(rule), th, size=F9,
                   bg=th.soft).pack(side='left', padx=(8, 0))
-        if a.get('place'):
-            label(row, '· ' + a['place'], th, size=F9, bg=th.soft).pack(
-                side='left', padx=(8, 0))
 
         # 操作
         if done:

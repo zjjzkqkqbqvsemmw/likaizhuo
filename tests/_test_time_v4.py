@@ -31,17 +31,17 @@ app = kb_gui_pkg.App(root, ask_mode=False)
 root.update()
 
 print('=== Schema ===')
-check('版本是 5', kb_core.KB.SCHEMA_VERSION, 5)
-con = sqlite3.connect(app.kb.path)
-scols = [r[1] for r in con.execute('PRAGMA table_info(kb_schedule)')]
-ecols = [r[1] for r in con.execute('PRAGMA table_info(kb_experience)')]
-ver = con.execute("SELECT v FROM kb_meta WHERE k='schema_version'").fetchone()
-con.close()
+check('版本是 9', kb_core.KB.SCHEMA_VERSION, 9)
+con = app.kb.con
+scols = [r[1] for r in con.execute('PRAGMA kb_schedule.table_info(kb_schedule)')]
+ecols = [r[1] for r in con.execute('PRAGMA kb_experience.table_info(kb_experience)')]
+ver = app.kb._meta_con().execute(
+    "SELECT v FROM kb_meta.kb_meta WHERE k='schema_version'").fetchone()
 print('  kb_schedule:', scols)
 check('日程有 repeat_until', 'repeat_until' in scols, True)
 check('日程有 end_time', 'end_time' in scols, True)
 check('经历有 end_time', 'end_time' in ecols, True)
-check('库里版本 5', ver[0], '5')
+check('库里版本 9', ver[0], '9')
 
 print('\n=== 日期选择器 ===')
 from kb_gui_pkg.dialogs.date_picker import DatePicker
@@ -77,7 +77,7 @@ check('repeat 存了', a.get('repeat'), 'daily')
 check('repeat_until 存了', a.get('repeat_until'), '2026-12-05')
 
 # 清理
-app.kb.con.execute('DELETE FROM kb_schedule WHERE id=?', (k[1],))
+app.kb.con.execute('DELETE FROM kb_schedule.kb_schedule WHERE id=?', (k[1],))
 app.kb.con.commit()
 
 root.destroy()

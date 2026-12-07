@@ -20,7 +20,6 @@ from ..widgets import Dialog
 from ..code_editor import CodeEditor, HAS_PYGMENTS
 from .link_picker import LinkPicker
 from .date_picker import DateField, TimeField
-from .place_field import PlaceField
 from .repeat_field import RepeatField
 from kb_core import _parse_dt
 
@@ -83,6 +82,17 @@ class BaseEdit(Dialog):
             self.attach_box.grid(row=row, column=1, sticky='we', pady=6)
             self._render_attachments()
             row += 1
+
+        # ---- 引用笔记（五类素材都有，往正文里插 [[名称]]） ----
+        label(b, '引用', th).grid(row=row, column=0, sticky='nw', pady=6)
+        ref_row = tk.Frame(b, bg=th.bg)
+        ref_row.grid(row=row, column=1, sticky='we', pady=6)
+        tb.Button(ref_row, text='+ 引用笔记', bootstyle=LINK,
+                  command=self._pick_reference,
+                  cursor='hand2').pack(side='left')
+        label(ref_row, '插入到光标处', th, size=F9).pack(
+            side='left', padx=(8, 0))
+        row += 1
 
         # ---- 正文 ----
         b.rowconfigure(row, weight=1)
@@ -188,6 +198,65 @@ class BaseEdit(Dialog):
         canvas.bind('<ButtonPress-1>', start_drag)
         canvas.bind('<B1-Motion>', on_drag)
 
+    def _pick_reference(self):
+        """打开「选笔记」页面，选中后把 [[笔记名]] 插到正文光标处。"""
+        try:
+            self.win.grab_release()
+        except Exception:
+            pass
+
+        from .attach_picker import AttachPicker
+
+        def done(keys):
+            # 取出选中笔记的名字，插成 [[名字]]
+            names = []
+            for k in keys:
+                if k[0] != 'note':
+                    continue
+                a = self.kb.assets.get(k)
+                if a and a.get('name'):
+                    names.append(a['name'])
+            if names:
+                self._insert_references(names)
+            try:
+                self.win.grab_set()
+            except Exception:
+                pass
+
+        def closed():
+            try:
+                self.win.grab_set()
+            except Exception:
+                pass
+
+        # 复用附件选择页的列表（把“附件”换成“笔记”）
+        AttachPicker(self.app.root, self.app, set(), done,
+                     on_close=closed, only='note',
+                     title='选择要引用的笔记')
+
+    def _insert_references(self, names):
+        """把 [[名称]] 插入到正文光标处。"""
+        text = ' '.join('[[%s]]' % n for n in names)
+        widget = getattr(self, 'text', None)
+        if widget is not None:
+            try:
+                widget.insert('insert', text)
+                return
+            except Exception:
+                pass
+            try:
+                widget.insert('end', text)
+                return
+            except Exception:
+                pass
+        # 代码编辑器
+        code = getattr(self, 'code', None)
+        if code is not None:
+            try:
+                code.text.insert('insert', '\n' + text)
+            except Exception:
+                pass
+
     def _pick_links(self):
         LinkPicker(self.win, self.app, self.linked, self._set_links)
 
@@ -206,9 +275,19 @@ class BaseEdit(Dialog):
                   command=self._pick_attachment,
                   cursor='hand2').pack(side='left', padx=(0, 8))
 
-        # 新建的笔记还没存库，附件先缓存在这里
+        # 新建的笔记还没存库：显示已勾选的附件（还没建立关联）
         if self.is_new:
-            atts = getattr(self, '_pending_att', [])
+            atts = []
+            for k in getattr(self, '_pending_att_keys', set()):
+                a = self.kb.assets.get(k)
+                if a:
+                    full = self.kb.attachments_dir()
+                    p = a.get('path') or ''
+                    atts.append({
+                        'key': k, 'id': k[1], 'name': a.get('name', ''),
+                        'size': a.get('size') or 0,
+                        'full': os.path.join(full, p) if p else '',
+                    })
         else:
             atts = self.kb.attachments(self.key)
 
@@ -278,28 +357,50 @@ class BaseEdit(Dialog):
             ('.png', '.jpg', '.jpeg', '.gif', '.bmp', '.webp'))
 
     def _pick_attachment(self):
-        """选文件 → 拷进 attachments/ → 记到素材上。"""
-        from tkinter import filedialog, messagebox
-        files = filedialog.askopenfilenames(
-            parent=self.win, title='选择附件')
-        if not files:
-            return
+        """打开「选附件」页面：能加新文件（同时进附件库），也能勾选已有的。"""
+        # 当前已关联的附件
         if self.is_new:
-            # 还没存库：先缓存，保存时再真正写入
-            pend = getattr(self, '_pending_att', [])
-            pend.extend(files)
-            self._pending_att = pend
-            self._render_attachments()
-            return
-        ok = 0
-        for f in files:
-            if self.kb.add_attachment(self.key, f):
-                ok += 1
-        self._render_attachments()
-        if ok < len(files):
-            messagebox.showwarning(
-                '部分附件没加上', '成功 %d 个，失败 %d 个'
-                % (ok, len(files) - ok), parent=self.win)
+            cur = set(getattr(self, '_pending_att_keys', set()))
+        else:
+            cur = {a['key'] for a in self.kb.attachments(self.key)}
+
+        from .attach_picker import AttachPicker
+
+        # 编辑表单是模态的（grab_set），先释放，否则子窗口打不开
+        try:
+            self.win.grab_release()
+        except Exception:
+            pass
+
+        def done(keys):
+            keys = set(keys)
+            if self.is_new:
+                # 还没存库：先记着，保存时再建立关联
+                self._pending_att_keys = keys
+                self._render_attachments()
+            else:
+                # 已存在：只调整附件关联，词条关联不动
+                old = {a['key'] for a in self.kb.attachments(self.key)}
+                for k in old - keys:
+                    self.kb.delete_relation(self.key, k, commit=False)
+                for k in keys - old:
+                    self.kb.add_relation(self.key, k, commit=False)
+                self.kb.con.commit()
+                self.kb.reload()
+                self._render_attachments()
+            # 恢复模态
+            try:
+                self.win.grab_set()
+            except Exception:
+                pass
+
+        def closed():
+            try:
+                self.win.grab_set()
+            except Exception:
+                pass
+
+        AttachPicker(self.app.root, self.app, cur, done, on_close=closed)
 
     def _remove_attachment(self, att):
         if isinstance(att, str):
@@ -313,11 +414,12 @@ class BaseEdit(Dialog):
         self._render_attachments()
 
     def _flush_pending_attachments(self, key):
-        """素材保存后，把待存附件真正写进去。"""
-        pend = getattr(self, '_pending_att', [])
-        for f in pend:
-            self.kb.add_attachment(key, f)
-        self._pending_att = []
+        """素材保存后，把勾选的附件真正关联上去。"""
+        for k in getattr(self, '_pending_att_keys', set()):
+            if k[0] == 'attach' and k in self.kb.assets:
+                self.kb.add_relation(key, k, commit=False)
+        self.kb.con.commit()
+        self._pending_att_keys = set()
 
     def _set_links(self, keys):
         self.linked = set(keys)
@@ -365,13 +467,24 @@ class BaseEdit(Dialog):
             from tkinter import messagebox
             messagebox.showinfo('提示', '名称不能为空', parent=self.win)
             return
+        # 六类素材之间不能重名
+        dup = self.kb.name_taken(
+            name, exclude=None if self.is_new else self.key)
+        if dup is not None:
+            from tkinter import messagebox
+            other = self.kb.assets.get(dup, {})
+            messagebox.showwarning(
+                '名称重复',
+                '「%s」已经有一条%s了。\n换个名字再保存。'
+                % (name, other.get('type_label', '素材')),
+                parent=self.win)
+            return
         extra = self.read_extra()
         content = self.get_content()
 
         if self.is_new:
             key = self.kb.add_item(name, self.table, content,
-                                   extra.get('time', ''),
-                                   extra.get('place', ''))
+                                   extra.get('time', ''))
             # 日程的重复规则要单独写
             if self.table == T_SCHEDULE:
                 self.kb.update_item(key,
@@ -384,8 +497,7 @@ class BaseEdit(Dialog):
         else:
             key = self.key
             kw = {'name': name, 'content': content,
-                  'time': extra.get('time'),
-                  'place': extra.get('place')}
+                  'time': extra.get('time')}
             if self.table == T_SCHEDULE:
                 kw['repeat'] = extra.get('repeat', '')
                 kw['repeat_until'] = extra.get('repeat_until', '')
@@ -514,13 +626,6 @@ class EditSchedule(BaseEdit):
             side='left', padx=(8, 0))
         row += 1
 
-        # 地点（可选历史地点）
-        label(parent, '地点', th).grid(row=row, column=0, sticky='w', pady=4)
-        self.place_field = PlaceField(parent, self.kb, th,
-                                      self.asset.get('place', ''))
-        self.place_field.grid(row=row, column=1, sticky='we', pady=4)
-        row += 1
-
         # 提醒开关
         label(parent, '提醒', th).grid(row=row, column=0, sticky='w', pady=4)
         rrow = tk.Frame(parent, bg=th.bg)
@@ -549,7 +654,7 @@ class EditSchedule(BaseEdit):
         until = ''
         if self.until_on.get():
             until = self.until_field.get().strftime('%Y-%m-%d')
-        return {'time': time, 'place': self.place_field.get(),
+        return {'time': time,
                 'repeat': self.repeat_field.get(),
                 'repeat_until': until}
 
@@ -630,13 +735,6 @@ class EditExperience(BaseEdit):
             side='left', padx=(8, 0))
         row += 1
 
-        # 地点（可选历史地点）
-        label(parent, '地点', th).grid(row=row, column=0, sticky='w', pady=4)
-        self.place_field = PlaceField(parent, self.kb, th,
-                                      self.asset.get('place', ''))
-        self.place_field.grid(row=row, column=1, sticky='we', pady=4)
-        row += 1
-
         self._on_grain()
         return row
 
@@ -677,8 +775,7 @@ class EditExperience(BaseEdit):
         end_time = ''
         if self.has_end.get():
             end_time = self._fmt_by_grain(self.end_field.get())
-        return {'time': time, 'end_time': end_time,
-                'place': self.place_field.get()}
+        return {'time': time, 'end_time': end_time}
 
     def _build_content(self, parent, row):
         th = self.theme

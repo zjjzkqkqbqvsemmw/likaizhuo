@@ -28,5 +28,11 @@ for d in bootstrap_paths():
         sys.path.insert(0, d)
 
 if __name__ == '__main__':
+    # 带参数 → 命令行模式（给 AI / 脚本用）；不带参数 → 正常开界面
+    _argv = sys.argv[1:]
+    if _argv:
+        import kb_cli
+        sys.exit(kb_cli.main(_argv))
+
     import kb_gui
     kb_gui.main()

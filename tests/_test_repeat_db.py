@@ -18,12 +18,12 @@ kb = kb_core.KB(db)
 
 print('表结构:')
 import sqlite3
-con = sqlite3.connect(db)
-cols = [r[1] for r in con.execute('PRAGMA table_info(kb_schedule)')]
+con = kb.con
+cols = [r[1] for r in con.execute('PRAGMA kb_schedule.table_info(kb_schedule)')]
 print('  kb_schedule:', cols)
 print('  schema_version:',
-      con.execute("SELECT v FROM kb_meta WHERE k='schema_version'").fetchone())
-con.close()
+      kb._meta_con().execute(
+    "SELECT v FROM kb_meta.kb_meta WHERE k='schema_version'").fetchone())
 
 k = kb.add_item('测试日程', 'schedule', '内容', '2026-12-05 09:30', '办公室')
 kb.reload()

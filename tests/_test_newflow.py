@@ -96,7 +96,7 @@ check('新条目内容正确', '测试内容' in (new[0]['content'] if new else 
 
 # 清理
 if new:
-    app.kb.con.execute('DELETE FROM kb_note WHERE id=?', (new[0]['id'],))
+    app.kb.con.execute('DELETE FROM kb_note.kb_note WHERE id=?', (new[0]['id'],))
     app.kb.con.commit()
     app.kb.reload()
 check('清理后恢复', len(app.kb.assets), before)

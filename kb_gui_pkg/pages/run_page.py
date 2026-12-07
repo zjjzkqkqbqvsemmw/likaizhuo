@@ -155,10 +155,24 @@ class RunPage(Page):
 
     def rebuild_list(self):
         th = self.theme
-        clear(self.list_box)
+
         keys = [k for k in self.kb.by_table.get(T_RUN, [])
                 if self._passes(k)]
         self.count_lbl.configure(text=str(len(keys)))
+
+        # 列表内容没变就跳过重建
+        alone_mode = bool(getattr(self, 'alone_only', None)
+                          and self.alone_only.get())
+        sig = (self._list_sig(keys), alone_mode, len(self.kb.rel),
+               self.pager.page_no if hasattr(self, 'pager') else 1)
+        if not self._sig_changed('run_list', sig):
+            if hasattr(self, 'pager'):
+                self.pager.render(keys if not alone_mode
+                                  else [k for k in keys
+                                        if not self.kb.rel.get(k)])
+            return
+
+        clear(self.list_box)
 
         if not keys:
             label(self.list_box, '还没有运行类素材', th, size=F9,

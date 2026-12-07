@@ -36,8 +36,14 @@ Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: 
 [Files]
 ; 程序文件（整个 _internal 和 exe）
 Source: "{#SourceDir}\{#AppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\知识库_cli.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\_internal\*"; DestDir: "{app}\_internal"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#SourceDir}\icon.ico"; DestDir: "{app}"; Flags: ignoreversion
+
+; 说明文档（给人和 AI 看）
+Source: "{#SourceDir}\AI使用说明.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\AGENTS.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Dirs]
 ; 数据目录（安装到用户目录，默认就有写权限，不需要改 ACL）

@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """启动时的模式选择（两步，原地刷新）
 
 第一步：列出全部模式
@@ -302,8 +302,8 @@ class ModeChooser(Dialog):
 
     def _last_mode_id(self):
         try:
-            row = self.kb.con.execute(
-                "SELECT v FROM kb_meta WHERE k='last_mode'").fetchone()
+            row = self.kb._meta_con().execute(
+                "SELECT v FROM kb_meta.kb_meta WHERE k='last_mode'").fetchone()
             if row and row[0]:
                 return int(row[0])
         except Exception:
@@ -323,11 +323,11 @@ class ModeChooser(Dialog):
     def enter(self, mode_id):
         """进入主界面。"""
         try:
-            self.kb.con.execute(
-                "INSERT INTO kb_meta(k, v) VALUES('last_mode', ?)"
+            self.kb._meta_con().execute(
+                "INSERT INTO kb_meta.kb_meta(k, v) VALUES('last_mode', ?)"
                 " ON CONFLICT(k) DO UPDATE SET v=excluded.v",
                 (str(mode_id),))
-            self.kb.con.commit()
+            self.kb._meta_con().commit()
         except Exception:
             pass
         self.close()

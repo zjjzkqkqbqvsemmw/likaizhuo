@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """测试导入：各种文件类型、md 拆代码块、VS Code snippets、文件夹批量"""
 import json
 import os
@@ -59,8 +59,12 @@ with open(os.path.join(tmp, 'image.png'), 'wb') as f:
 
 # ---------- 测试 ----------
 db = os.path.join(HERE, '_kb_tmp', 'import_test.db')
-if os.path.exists(db):
-    os.remove(db)
+# 分库结构：清掉整个 data 目录，避免多次运行累积
+import shutil as _sh
+_clean = os.path.join(HERE, '_kb_tmp', 'import_test')
+_sh.rmtree(_clean, ignore_errors=True)
+os.makedirs(_clean, exist_ok=True)
+db = os.path.join(_clean, 'kb.db')
 kb = kb_core.KB(db)
 
 print('=== 预览 ===')

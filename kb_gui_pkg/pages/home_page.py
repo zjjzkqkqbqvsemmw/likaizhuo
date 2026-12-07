@@ -1,9 +1,9 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """首页：按「时间 + 行动」排序
 
     今天要做     今天到期的日程（最紧急）
     接下来       未来 7 天的日程
-    最近动过     按 lastUsedAt 排序的素材
+    最近动过     按 updated_at 排序的素材
     全部统计     五类数量 + 筛选入口
 """
 import datetime
@@ -188,10 +188,16 @@ class HomePage(Page):
 
     def _render_today(self, now):
         th = self.theme
-        clear(self.today_box)
         today = now.date()
         items = [(dt, a) for dt, a in self._schedules() if dt.date() == today]
 
+        # 内容没变就跳过重建
+        sig = (tuple((d.isoformat(), a.get('name','')) for d, a in items),
+               getattr(self, '_page_today', 1))
+        if not self._sig_changed('today', sig):
+            return
+
+        clear(self.today_box)
         if not items:
             label(self.today_box, '今天没有安排', th, size=F9).pack(
                 anchor='w', pady=2)
@@ -200,12 +206,18 @@ class HomePage(Page):
 
     def _render_next(self, now):
         th = self.theme
-        clear(self.next_box)
         today = now.date()
         limit = today + datetime.timedelta(days=30)
         items = [(dt, a) for dt, a in self._schedules()
                  if today < dt.date() <= limit]
 
+        # 内容没变就跳过重建
+        sig = (tuple((d.isoformat(), a.get('name','')) for d, a in items),
+               getattr(self, '_page_next', 1))
+        if not self._sig_changed('next', sig):
+            return
+
+        clear(self.next_box)
         if not items:
             label(self.next_box, '未来 30 天没有安排', th, size=F9).pack(
                 anchor='w', pady=2)
@@ -269,9 +281,6 @@ class HomePage(Page):
                  anchor='w').pack(side='left', padx=(S12, S8), pady=5)
         tk.Label(row, text=a['name'], bg=th.soft, fg=th.fg,
                  font=(FONT, F10), anchor='w').pack(side='left')
-        if a.get('place'):
-            label(row, '· ' + a['place'], th, size=F9, bg=th.soft).pack(
-                side='left', padx=(S8, 0))
         key = a['key']
         for w in (row,) + tuple(row.winfo_children()):
             w.bind('<Button-1>', lambda e, k=key: self.app.open_edit(k))
@@ -280,8 +289,8 @@ class HomePage(Page):
         th = self.theme
         clear(self.recent_box)
         items = [a for a in self.kb.assets.values() if self._passes(a['key'])]
-        items.sort(key=lambda a: (a.get('lastUsedAt') or ''), reverse=True)
-        items = [a for a in items if a.get('lastUsedAt')][:6]
+        items.sort(key=lambda a: (a.get('updated_at') or ''), reverse=True)
+        items = [a for a in items if a.get('updated_at')][:6]
 
         if not items:
             label(self.recent_box, '还没有改动记录',
@@ -300,7 +309,7 @@ class HomePage(Page):
             tk.Label(row, text=a['name'], bg=th.bg, fg=th.fg,
                      font=(FONT, F10), anchor='w').pack(
                 side='left', fill='x', expand=True, padx=(S8, 0))
-            tk.Label(row, text=human_time(a.get('lastUsedAt')), bg=th.bg,
+            tk.Label(row, text=human_time(a.get('updated_at')), bg=th.bg,
                      fg=th.muted, font=(FONT, F9)).pack(side='right',
                                                         padx=(0, S8))
             key = a['key']

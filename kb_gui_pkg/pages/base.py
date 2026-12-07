@@ -38,7 +38,47 @@ class Page(tk.Frame):
         """数据变化时调用。view 是 build_view 的结果（可能为 None）。"""
         pass
 
+    # ---------- 避免重复重建 ----------
+    def _list_sig(self, keys):
+        """列表内容的「签名」：名字 + 顺序 + 选中态。
+
+        和上次一样就说明列表没变，可以跳过销毁重建。
+        """
+        return tuple((k, self.kb.assets.get(k, {}).get('name', ''))
+                     for k in keys)
+
+    def _sig_changed(self, which, sig):
+        """记录并比对签名。返回 True 表示内容变了，需要重建。"""
+        attr = '_sig_' + which
+        if getattr(self, attr, None) == sig:
+            return False
+        setattr(self, attr, sig)
+        return True
+
     # ---------- 公共工具 ----------
+    def _filtered_set(self):
+        """当前标签状态下的结果集合（按状态缓存，避免每查一条都重算）。"""
+        states = getattr(self.app.s, 'states', None) or {}
+        # 缓存键里带上数据规模：数据一变（增删素材/关联），键就不同，缓存自然失效
+        kw = (len(self.kb.assets), len(getattr(self.kb, '_rel_rows', ())),
+              len(getattr(self.kb, 'rel', {})))
+        key = (tuple(sorted(states.items())), kw)
+        cache = getattr(self.app, '_filter_cache', None)
+        if cache is None:
+            cache = {}
+            self.app._filter_cache = cache
+        if key in cache:
+            return cache[key]
+        try:
+            result_set, _info = self.kb.filter_items(states)
+        except Exception:
+            result_set = set(self.kb.assets)
+        # 只留最近几个，别无限涨
+        if len(cache) > 8:
+            cache.clear()
+        cache[key] = result_set
+        return result_set
+
     def _passes(self, key):
         """这条素材是否通过当前的标签筛选和搜索。
 
@@ -47,11 +87,7 @@ class Page(tk.Frame):
         q = getattr(self.app.s, 'query', '') or ''
         if q and not self.kb.match_query(key, q):
             return False
-        try:
-            result_set, _info = self.kb.filter_items(self.app.s.states)
-        except Exception:
-            return True
-        return key in result_set
+        return key in self._filtered_set()
 
     def head(self, parent, text, sub='', right=None):
         """页面小标题行：粗体标题 + 灰色说明 + 右侧控件。"""

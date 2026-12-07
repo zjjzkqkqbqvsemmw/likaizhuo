@@ -1,6 +1,5 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """kb_gui_pkg.dialogs 包"""
-from .edit import EditDialog
 from .top_editor import TopEditorDialog
 from .relations import RelationDialog
 from .run_result import RunResultDialog

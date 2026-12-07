@@ -94,7 +94,7 @@ class FilterBar(tk.Frame):
 
     # ---------- 渲染 ----------
     def render(self, view=None):
-        """数据变了。折叠时只更新摘要；展开时全量重画。"""
+        """数据变了。折叠时只更新摘要；展开时按需重画。"""
         if view is None:
             try:
                 view = self.app.s.view()
@@ -118,7 +118,63 @@ class FilterBar(tk.Frame):
             self.clear_btn.pack_forget()
 
         if self.expanded:
-            self._render_all()
+            # 内容没变就只更新标签状态，不重建控件（省掉大量 destroy/create）
+            sig = self._signature(view)
+            if sig == getattr(self, '_last_sig', None):
+                self._apply_states(view)
+            else:
+                self._last_sig = sig
+                self._render_all()
+
+    def _signature(self, v):
+        """影响分类栏结构的东西：标签集合 + 展开行 + 动态标签 + 选中项。"""
+        bar = v.get('bar') or {}
+        parts = []
+        top = bar.get('top') or []
+        parts.append(tuple(t.get('name') for t in top))
+        rows = bar.get('expand_rows') or []
+        parts.append(tuple((r.get('head', {}).get('name'),
+                            tuple(x.get('name') for x in (r.get('related') or [])))
+                           for r in rows))
+        dyn = bar.get('dynamic') or {}
+        parts.append(tuple(d.get('name') for d in (dyn.get('tags') or [])))
+        parts.append(dyn.get('more') or 0)
+        sel = v.get('selected') or set()
+        parts.append(tuple(sorted(sel)))
+        return tuple(parts)
+
+    def _apply_states(self, v):
+        """内容没变时：只把每个标签的颜色/提示更新到当前状态。"""
+        bar = v.get('bar') or {}
+        # 把三层（一级 / 展开行 / 动态）的状态收集成 {名字: 状态}
+        states = {}
+        for t in (bar.get('top') or []):
+            states[t.get('name')] = t.get('state', 0)
+        for r in (bar.get('expand_rows') or []):
+            h = r.get('head') or {}
+            states[h.get('name')] = h.get('state', 0)
+            for x in (r.get('related') or []):
+                states[x.get('name')] = x.get('state', 0)
+        for d in ((bar.get('dynamic') or {}).get('tags') or []):
+            states[d.get('name')] = d.get('state', 0)
+
+        for wrap in (getattr(self, 'top_wrap', None),
+                     getattr(self, 'row_wrap', None),
+                     getattr(self, 'dyn_wrap', None)):
+            if wrap is None:
+                continue
+            self._walk_states(wrap, states)
+
+    def _walk_states(self, w, states):
+        for c in w.winfo_children():
+            if hasattr(c, 'set_state') and hasattr(c, 'name'):
+                try:
+                    st = states.get(c.name)
+                    if st is not None:
+                        c.set_state(st)
+                except Exception:
+                    pass
+            self._walk_states(c, states)
 
     def _render_all(self):
         v = getattr(self, '_view', None)

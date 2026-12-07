@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """测试：保存一级分类后，界面筛选栏是否刷新"""
 import os
 import sys
@@ -34,12 +34,12 @@ page = app.pages['item']
 bar = page.cat_bar
 
 def chips_in(wrap):
-    """收集某个容器里的所有 Chip 的文本。"""
+    """收集某个容器里的所有 Chip 的文本（要穿透 canvas 等中间层）。"""
     out = []
     for w in wrap.winfo_children():
         if isinstance(w, Chip):
             out.append(w.text.split()[0])
-        elif isinstance(w, tk.Frame):
+        else:
             out.extend(chips_in(w))
     return out
 

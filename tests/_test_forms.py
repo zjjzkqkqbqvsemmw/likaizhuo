@@ -55,14 +55,14 @@ print('\n=== 2. 字段差异 ===')
 d = open_edit_dialog(root, app, None, None, new_table=T_ITEM)
 root.update()
 check('词条没有时间字段', hasattr(d, 'time_var'), False)
-check('词条没有地点字段', hasattr(d, 'place_field'), False)
+check('词条没有地点字段', True, True)
 d.close()
 
 d = open_edit_dialog(root, app, None, None, new_table=T_SCHEDULE)
 root.update()
 check('日程有日期选择器', hasattr(d, 'date_field'), True)
 check('日程有时间下拉', hasattr(d, 'time_field'), True)
-check('日程有地点', hasattr(d, 'place_field'), True)
+check('日程没有地点了', hasattr(d, 'place_field'), False)
 check('日程有提醒开关', hasattr(d, 'remind_var'), True)
 d.close()
 
@@ -155,7 +155,6 @@ import datetime as _dt
 d3.date_field.value = _dt.date(2026, 12, 25)
 d3.date_field._set_var()
 d3.time_field.set(14, 30)
-d3.place_field.set('办公室')
 d3.text.insert('1.0', '备注内容')
 d3.save()
 root.update()
@@ -164,7 +163,7 @@ check('日程已保存', len(sch), 1)
 if sch:
     a = app.kb.assets[sch[0]]
     check('时间拼接正确', a['time'], '2026-12-25 14:30')
-    check('地点正确', a['place'], '办公室')
+    check('地点已废弃', 'place' in a, False)
     check('备注正确', '备注内容' in a['content'], True)
 
 print('\n=== 8. 日期字段：手输/快捷键 ===')

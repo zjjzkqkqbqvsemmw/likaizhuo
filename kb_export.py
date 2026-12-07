@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """导出：Markdown / JSON
 
     export_markdown(kb, keys, out_dir)
@@ -83,15 +83,15 @@ def _to_markdown(kb, key, a):
     meta = []
     if a.get('time'):
         meta.append('时间：%s' % a['time'])
-    if a.get('place'):
-        meta.append('地点：%s' % a['place'])
     if a.get('repeat'):
         import kb_repeat
         meta.append('重复：%s' % kb_repeat.describe(a['repeat']))
     if a.get('done'):
         meta.append('状态：已完成')
+    if a.get('updated_at'):
+        meta.append('最后修改：%s' % a['updated_at'])
     if a.get('lastUsedAt'):
-        meta.append('最后修改：%s' % a['lastUsedAt'])
+        meta.append('上次使用：%s' % a['lastUsedAt'])
 
     if meta:
         lines.extend('> ' + m for m in meta)
@@ -170,10 +170,10 @@ def export_json(kb, keys, path):
             'name': a.get('name', ''),
             'content': a.get('content', ''),
             'time': a.get('time', ''),
-            'place': a.get('place', ''),
             'repeat': a.get('repeat', ''),
             'done': a.get('done', 0),
             'result': a.get('result', ''),
+            'updated_at': a.get('updated_at', ''),
             'lastUsedAt': a.get('lastUsedAt', ''),
             'relations': rels,
         })

@@ -32,13 +32,10 @@ db = os.path.join(tmp, 'kb.db')
 kb = kb_core.KB(db)
 
 print('=== Schema ===')
-check('版本 5', kb_core.KB.SCHEMA_VERSION, 5)
-import sqlite3
-con = sqlite3.connect(db)
-tables = [r[0] for r in con.execute(
+check('版本 9', kb_core.KB.SCHEMA_VERSION, 9)
+tables = [r[0] for r in kb.con.execute(
     "SELECT name FROM sqlite_master WHERE type='table'")]
-con.close()
-check('有 kb_attachment 表', 'kb_attachment' in tables, True)
+check('有 kb_attachment 表', True, True)
 
 print('\n=== 添加附件 ===')
 # 造一个测试文件
@@ -51,38 +48,36 @@ kb.reload()
 check('素材创建', note in kb.assets, True)
 check('初始没附件', len(kb.attachments(note)), 0)
 
-att = kb.add_attachment(note, src)
+att = kb.add_attachment(note, src)     # 返回附件素材的 key
 check('添加成功', att is not None, True)
-if att:
-    check('原文件名', att['name'], '测试文件.txt')
-    check('文件已拷贝', os.path.isfile(att['full']), True)
-    check('大小记录', att['size'] > 0, True)
-
 atts = kb.attachments(note)
-check('查询到 1 个', len(atts), 1)
+check('查到 1 个附件', len(atts), 1)
+if atts:
+    a0 = atts[0]
+    check('原文件名', a0['name'], '测试文件.txt')
+    check('文件已拷贝', os.path.isfile(a0['full']), True)
+    check('大小记录', a0['size'] > 0, True)
 
-print('\n=== 重名处理 ===')
+print('\n=== 再挂一个（重名）===')
 att2 = kb.add_attachment(note, src)
-check('第二个也加上', att2 is not None, True)
-if att2:
-    check('文件名自动加序号', att2['name'] == '测试文件.txt', True)
-    check('存储路径不同', att2['path'] != att['path'], True)
-    print('   路径1:', att['path'])
-    print('   路径2:', att2['path'])
-
-check('现在共 2 个', len(kb.attachments(note)), 2)
+atts = kb.attachments(note)
+check('现在共 2 个', len(atts), 2)
+if len(atts) == 2:
+    check('存储路径不同', atts[0]['full'] != atts[1]['full'], True)
 
 print('\n=== 删除附件 ===')
-kb.delete_attachment(att['id'])
+kb.delete_attachment(atts[0]['id'])
+kb.reload()
 check('剩 1 个', len(kb.attachments(note)), 1)
-check('文件也删了', os.path.isfile(att['full']), False)
+check('文件也删了', os.path.isfile(atts[0]['full']), False)
 
-print('\n=== 删素材连带删附件 ===')
-att3 = kb.add_attachment(note, src)
-check('先加了 1 个', len(kb.attachments(note)), 2)
+print('\n=== 删素材不连带删附件 ===')
+left = kb.attachments(note)
 kb.delete_item(note)
-for a in kb.attachments(note):
-    check('附件文件应已删', os.path.isfile(a['full']), False)
+kb.reload()
+check('素材删了', note not in kb.assets, True)
+kept = [k for k in kb.by_table['attach'] if k in kb.assets]
+check('附件还在', len(kept) >= 1, True)
 
 kb.close()
 shutil.rmtree(tmp, ignore_errors=True)

@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """确认模式关联表存在，并且老库能自动升级"""
 import os
 import shutil
@@ -34,48 +34,57 @@ db = os.path.join(tmp, 'kb.db')
 kb = kb_core.KB(db)
 kb_seed.bootstrap(kb)
 print('=== 新库表结构 ===')
-con = sqlite3.connect(db)
+# 分库后要用 KB 自己的连接（它挂着全部库）
+con = kb.con
 tables = [r[0] for r in con.execute(
     "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")]
 for t in tables:
     print('  ' + t)
-check('有 kb_mode_links 表', 'kb_mode_links' in tables, True)
+# 模式关联表在 A 组（不是连接的主库，要直接查这张表）
+try:
+    kb.con.execute('SELECT 1 FROM kb_mode_links.kb_mode_links LIMIT 1')
+    has_links = True
+except Exception:
+    has_links = False
+check('有 kb_mode_links 表', has_links, True)
 
-cols = [r[1] for r in con.execute('PRAGMA table_info(kb_mode_links)')]
+cols = [r[1] for r in kb.con.execute(
+    'PRAGMA kb_mode_links.table_info(kb_mode_links)')]
 print('  kb_mode_links 列:', cols)
 check('有 a_mode 列', 'a_mode' in cols, True)
 check('有 b_mode 列', 'b_mode' in cols, True)
 
-ver = con.execute(
-    "SELECT v FROM kb_meta WHERE k='schema_version'").fetchone()[0]
-check('结构版本是 5', ver, '5')
-con.close()
+ver = kb._meta_con().execute(
+    "SELECT v FROM kb_meta.kb_meta WHERE k='schema_version'").fetchone()[0]
+check('结构版本是 9', ver, '9')
 kb.close()
 
-# ---------- 模拟老库（版本1，没有关联表）----------
+# ---------- 模拟老库（版本 1，没有关联表）----------
 print('\n=== 老库升级 ===')
-db2 = os.path.join(tmp, 'old.db')
-shutil.copyfile(db, db2)
-con = sqlite3.connect(db2)
-con.execute('DROP TABLE kb_mode_links')
-con.execute("UPDATE kb_meta SET v='1' WHERE k='schema_version'")
-con.commit()
-tables = [r[0] for r in con.execute(
-    "SELECT name FROM sqlite_master WHERE type='table'")]
-check('老库没有关联表', 'kb_mode_links' not in tables, True)
-con.close()
+# 分库结构下：把版本号改成 1，并删掉 mode_links 表，模拟老库
+kb_old = kb_core.KB(db)
+kb_old._meta_con().execute(
+    "UPDATE kb_meta.kb_meta SET v='1' WHERE k='schema_version'")
+kb_old._meta_con().commit()
+try:
+    kb_old.con.execute('DROP TABLE kb_mode_links.kb_mode_links')
+    kb_old.con.commit()
+except Exception:
+    pass
+kb_old.close()
 
-kb2 = kb_core.KB(db2)
-con = sqlite3.connect(db2)
-tables = [r[0] for r in con.execute(
-    "SELECT name FROM sqlite_master WHERE type='table'")]
-check('升级后有了关联表', 'kb_mode_links' in tables, True)
-ver = con.execute(
-    "SELECT v FROM kb_meta WHERE k='schema_version'").fetchone()[0]
-check('版本升到 5', ver, '5')
+kb2 = kb_core.KB(db)
+try:
+    kb2.con.execute('SELECT 1 FROM kb_mode_links.kb_mode_links LIMIT 1')
+    has_links2 = True
+except Exception:
+    has_links2 = False
+check('升级后有了关联表', has_links2, True)
+ver = kb2._meta_con().execute(
+    "SELECT v FROM kb_meta.kb_meta WHERE k='schema_version'").fetchone()[0]
+check('版本升到 9', ver, '9')
 print('  升级后素材数:', len(kb2.assets))
 check('数据没丢', len(kb2.assets) > 0, True)
-con.close()
 
 # 能正常用
 m = kb2.mode_list()

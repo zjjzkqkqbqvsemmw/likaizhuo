@@ -14,6 +14,13 @@
 !kb_seed.py
 !kb_backup.py
 !kb_app.py
+!kb_store.py
+!kb_index.py
+!kb_initial.py
+!kb_import.py
+!kb_cli.py
+!kb_cli_app.py
+!kb_gui.py
 !kb_setup.iss
 !icon.ico
 
@@ -29,6 +36,8 @@
 !.gitignore
 !README.md
 !LICENSE
+!AI使用说明.md
+!AGENTS.md
 
 # ---- 允许：docs 和 .github（如果以后加）----
 !docs/

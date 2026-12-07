@@ -68,7 +68,7 @@ check('批量减到 1 个', len(kb.related_modes(m1)), 1)
 # ---------- 持久化 ----------
 kb.reload()
 check('重载后关联还在', len(kb.related_modes(m1)), 1)
-check('重载后名字对', kb.related_modes(m1)[0]['name'], '学习')
+check('重载后名字对', {m['name'] for m in kb.related_modes(m1)}, {'学习'})
 
 # ---------- 不能关联自己 ----------
 before = len(kb.related_modes(m1))

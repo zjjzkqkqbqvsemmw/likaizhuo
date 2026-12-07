@@ -149,7 +149,6 @@ def build_detail(kb, key):
         'type_label': a['type_label'],
         'content': a.get('content', ''),
         'time': a.get('time', ''),
-        'place': a.get('place', ''),
         'related': rels,          # 一级关联，可点
         'materials': materials,   # 它的素材（笔记/日程/经历/运行）
         'others': others,         # 关联的其它词条

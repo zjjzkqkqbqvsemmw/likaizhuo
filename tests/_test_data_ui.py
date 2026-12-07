@@ -31,7 +31,9 @@ tmp = os.path.join(HERE, '_kb_tmp', 'ui_data_test')
 shutil.rmtree(tmp, ignore_errors=True)
 os.makedirs(tmp, exist_ok=True)
 db = os.path.join(tmp, 'kb.db')
-shutil.copyfile(kb_core.DB_PATH, db)
+_src = os.path.join(kb_core.DATA_DIR, 'kb')
+if os.path.isdir(_src):
+    shutil.copytree(_src, os.path.join(tmp, 'kb'))
 
 root = kb_gui.create_root()
 app = kb_gui.App(root, db)
@@ -64,8 +66,8 @@ check('保留数量不超上限', len(d._backups) <= 10, True)
 # 自动备份开关
 d.auto_var.set(True)
 d.toggle_auto()
-row = app.kb.con.execute(
-    "SELECT v FROM kb_meta WHERE k='auto_backup'").fetchone()
+row = app.kb._meta_con().execute(
+            "SELECT v FROM kb_meta.kb_meta WHERE k='auto_backup'").fetchone()
 check('自动备份设置已存库', row[0] if row else None, '1')
 
 d.close()

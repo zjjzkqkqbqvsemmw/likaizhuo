@@ -52,8 +52,8 @@ check('选择后关闭', d.win.winfo_exists() == 0, True)
 check('回调收到模式', picked, [first])
 
 # 记住上次选择
-row = app.kb.con.execute(
-    "SELECT v FROM kb_meta WHERE k='last_mode'").fetchone()
+row = app.kb._meta_con().execute(
+            "SELECT v FROM kb_meta.kb_meta WHERE k='last_mode'").fetchone()
 check('记下上次模式', int(row[0]) if row else None, first)
 
 # 再开一次，应该能读到上次

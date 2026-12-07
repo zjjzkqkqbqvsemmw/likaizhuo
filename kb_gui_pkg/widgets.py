@@ -193,6 +193,24 @@ class Chip(tk.Canvas):
         if self._tip_text is not None:
             self.tooltip = Tooltip(self, self._tip_text)
 
+        # 用来做「同一批标签只更新状态、不重建」的比对
+        self.name = text
+
+    def set_state(self, state):
+        """只改状态并重画，不重建控件（比重新创建快很多）。"""
+        if getattr(self, 'state', None) == state:
+            return
+        self.state = state
+        tip = self.STATE_INFO.get(state, self.STATE_INFO[0])
+        self._tip_text = '%s：%s\n再点一下 → %s' % (self.name, tip[0],
+                                                    tip[2])
+        if self.tooltip is not None:
+            self.tooltip.update_text(self._tip_text)
+        try:
+            self._draw()
+        except Exception:
+            pass
+
     def set_tip(self, text):
         """更新悬停提示。"""
         self._tip_text = text

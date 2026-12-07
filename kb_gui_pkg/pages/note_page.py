@@ -99,10 +99,23 @@ class NotePage(Page):
         if view is not None:
             self.cat_bar.render(view)
         th = self.theme
-        clear(self.list_box)
+
         keys = [k for k in self.kb.by_table.get(T_NOTE, [])
                 if self._passes(k)]
         self.count_lbl.configure(text=str(len(keys)))
+
+        # 列表内容没变（同一批笔记、同样顺序）就跳过重建
+        alone_mode = bool(getattr(self, 'alone_only', None)
+                          and self.alone_only.get())
+        sig = (self._list_sig(keys), alone_mode, len(self.kb.rel),
+               self.pager.page_no)
+        if not self._sig_changed('note_list', sig):
+            # 只更新分页条（页码可能变了）
+            self.pager.render(keys if not alone_mode
+                              else [k for k in keys if not self.kb.rel.get(k)])
+            return
+
+        clear(self.list_box)
 
         if not keys:
             label(self.list_box, '还没有笔记', th, size=F9,

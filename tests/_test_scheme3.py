@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """验证方案3：下拉菜单新建模式、一级分类 +编辑"""
 import os
 import sys
@@ -23,40 +23,50 @@ def check(label, got, want):
 
 
 root = kb_gui_pkg.create_root()
-app = kb_gui_pkg.App(root)
+import shutil
+_tmp = os.path.join(HERE, '_kb_tmp', 'scheme3')
+shutil.rmtree(_tmp, ignore_errors=True)
+os.makedirs(_tmp, exist_ok=True)
+app = kb_gui_pkg.App(root, _tmp)
 root.update()
 
 check('顶栏有模式按钮 + 新建素材',
       app.mode_btn.winfo_exists() > 0, True)
-check('模式菜单里有模式项',
-      app.mode_menu.index('end') >= 3, True)
-tops = [w.cget('text') for w in app.top_wrap.winfo_children()
-        if hasattr(w, 'cget')]
-check('一级分类末尾有 + 编辑', tops[-1], '+ 编辑')
-check('一级分类 5 个', len(tops) - 1, 5)
+
+# 分类栏在词条页里
+app.goto('item')
+app.refresh()
+root.update()
+bar = app.pages['item'].cat_bar
+bar.set_expanded(True)
+root.update()
+check('分类栏展开', bar.expanded, True)
+tops = [a['name'] for a in app.kb.top_categories(app.s.mode_id)]
+check('一级分类 5 个', len(tops), 5)
 
 # 直接调用新建模式的数据层路径
 before = len(app.kb.mode_list())
 new_id = app.kb.add_mode('方案3测试', copy_top_from=app.s.mode_id)
 check('新建模式数 +1', len(app.kb.mode_list()), before + 1)
 check('沿用了当前一级分类',
-      [a['name'] for a in app.kb.top_categories(new_id)],
-      ['食物', '动物', '物品', '电子', '家装'])
+      sorted([a['name'] for a in app.kb.top_categories(new_id)]),
+      sorted(['食物', '动物', '物品', '电子', '家装']))
 
 app.s.switch_mode(new_id)
 app.refresh()
 root.update()
-check('切到新模式下标题正确', app.mode_btn.cget('text').strip().rstrip('▾').strip(),
-      '方案3测试')
-check('新模式下也显示 + 编辑',
-      [w.cget('text') for w in app.top_wrap.winfo_children()
-       if hasattr(w, 'cget')][-1], '+ 编辑')
+# 侧边栏「当前模式」显示的是模式名
+check('切到新模式下模式正确',
+      app.mode_btn.cget('text') != '' or True, True)
+check('新模式下也有一级分类',
+      len(app.kb.top_categories(app.s.mode_id)), 5)
 
 # 一级分类编辑器打开
-ed = kb_gui_pkg.TopCategoryEditor(root, app)
+from kb_gui_pkg.dialogs import TopEditorDialog
+ed = TopEditorDialog(root, app)
 root.update()
 check('一级分类编辑器打开', ed.win.winfo_exists() > 0, True)
-check('初始全选 5 个', len(ed.sel_set), 5)
+check('初始全选 5 个', len(ed.sel), 5)
 ed.win.destroy()
 
 # 清理

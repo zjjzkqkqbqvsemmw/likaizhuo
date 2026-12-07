@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """测试备份与恢复"""
 import os
 import shutil
@@ -28,15 +28,18 @@ def check(label, got, want):
 tmp = os.path.join(HERE, '_kb_tmp', 'bk_test')
 shutil.rmtree(tmp, ignore_errors=True)
 os.makedirs(tmp, exist_ok=True)
+# 分库结构：复制整个 kb/ 目录
+src_kb = os.path.join(kb_core.DATA_DIR, 'kb')
+if os.path.isdir(src_kb):
+    shutil.copytree(src_kb, os.path.join(tmp, 'kb'))
 db = os.path.join(tmp, 'kb.db')
-shutil.copyfile(kb_core.DB_PATH, db)
 
 kb = kb_core.KB(db)
 origin = len(kb.assets)
 print('原始条目:', origin)
 
 # ---------- 手动备份 ----------
-bk_path = os.path.join(tmp, 'manual.db')
+bk_path = os.path.join(tmp, 'manual.zip')
 kb_backup.backup(kb, bk_path)
 check('备份文件已生成', os.path.exists(bk_path), True)
 check('备份大小 > 0', os.path.getsize(bk_path) > 0, True)

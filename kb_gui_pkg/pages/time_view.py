@@ -27,7 +27,8 @@ class TimeView(tk.Frame):
     """分层筛选 + 月历 + 列表。"""
 
     def __init__(self, parent, page, get_records, render_item,
-                 empty_text='（没有内容）', id_key=None, scroll=True):
+                 empty_text='（没有内容）', id_key=None, scroll=True,
+                 item_h=None):
         super().__init__(parent, bg=page.theme.bg)
         self.page = page
         self.app = page.app
@@ -37,6 +38,8 @@ class TimeView(tk.Frame):
         self.empty_text = empty_text
         self.id_key = id_key
         self.use_scroll = scroll
+        # 每项大概多高（卡片页面比列表行高）
+        self.item_h = item_h
 
         today = datetime.date.today()
         self.year, self.month = today.year, today.month
@@ -107,7 +110,8 @@ class TimeView(tk.Frame):
         # 分页条
         self.page_no = 1
         from .pager import Pager
-        self.pager = Pager(self, self, on_change=self.render)
+        self.pager = Pager(self, self, on_change=self.render,
+                           item_h=getattr(self, 'item_h', 0) or None)
 
     def _scroll_area(self, parent):
         th = self.theme

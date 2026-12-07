@@ -1,6 +1,9 @@
 # 知识库 · Personal Knowledge Base
 
-一个 Windows 桌面端个人知识管理工具。把五类素材（词条 / 笔记 / 日程 / 经历 / 运行）放进同一个池子，用**标签集合运算**和**时间**两条线去查找。
+> **给 AI 的提示**：如果你是 AI 助手，请先读 **[AI使用说明.md](AI使用说明.md)**。
+> 那里有命令行接口、数据结构和可执行的操作说明。
+
+一个 Windows 桌面端个人知识管理工具。把六类素材（词条 / 笔记 / 日程 / 经历 / 运行 / 附件）放进同一个池子，用**标签集合运算**和**时间**两条线去查找。
 
 ![Python](https://img.shields.io/badge/Python-3.13-blue)
 ![tkinter](https://img.shields.io/badge/UI-tkinter%20%2B%20ttkbootstrap-lightgrey)
