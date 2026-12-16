@@ -1,6 +1,7 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """验证横向滚动：内容超宽时出现滚动条，滚轮能左右移动"""
 import os
+import shutil
 import sys
 
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
@@ -30,7 +31,16 @@ class Wheel:
 
 
 root = kb_gui.create_root()
-app = kb_gui.App(root)
+_fixture = os.path.join(HERE, '_kb_tmp', 'fixture_data')
+shutil.rmtree(_fixture, ignore_errors=True)
+os.makedirs(_fixture, exist_ok=True)
+import kb_seed as _seed_mod
+app = kb_gui.App(root, _fixture, ask_mode=False)
+_seed_mod.bootstrap(app.kb)
+app.kb.reload()
+app.s.switch_mode(app.kb.mode_list()[0]['id'])
+app.refresh()
+
 root.update()
 root.minsize(600, 400)
 root.geometry('620x900')     # App 建完再改尺寸（侧边栏占 150，主区约 470）

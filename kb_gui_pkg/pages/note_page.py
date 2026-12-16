@@ -7,7 +7,7 @@ import os
 import re
 import tkinter as tk
 
-from ..theme import (tb, FONT, F9, F10, F11, OUTLINE,
+from ..theme import (tb, FONT, F8, F9, F10, F11, OUTLINE,
                      label, clear)
 from .base import Page
 from ..theme import S8, S16
@@ -35,14 +35,14 @@ class NotePage(Page):
         # 可折叠筛选栏
         bar_holder = tk.Frame(self, bg=th.bg)
         bar_holder.pack(fill='x', padx=S16, pady=(S8, 0))
-        self.cat_bar = FilterBar(bar_holder, self, full=False)
+        self.cat_bar = FilterBar(bar_holder, self, full=True)
         self.cat_bar.pack(fill='x')
 
         self.paned = tk.Frame(self, bg=th.bg)
         self.paned.pack(fill='both', expand=True, padx=16, pady=10)
 
         # ---------- 左：列表 ----------
-        left = tk.Frame(self.paned, bg=th.soft, width=240)
+        left = tk.Frame(self.paned, bg=th.soft, width=360)
         left.pack(side='left', fill='y')
         left.pack_propagate(False)
         head = tk.Frame(left, bg=th.soft)
@@ -52,21 +52,15 @@ class NotePage(Page):
         self.count_lbl = label(head, '', th, size=F9, bg=th.soft)
         self.count_lbl.pack(side='right')
 
-        # 列表（纯分页，不用滚动）
+        # 列表（纯分页，不用滚动；不再提供只看无关联筛选）
         self.list_box = tk.Frame(left, bg=th.soft)
-        self.list_box.pack(fill='both', expand=True, padx=6)
 
-        # 「只看无关联」开关
-        self.alone_only = tk.BooleanVar(value=False)
-        cb = tk.Checkbutton(left, text='只看无关联', variable=self.alone_only,
-                            command=self.refresh, bg=th.soft, fg=th.muted,
-                            font=(FONT, 9), activebackground=th.soft,
-                            selectcolor='#ffffff', bd=0, cursor='hand2')
-        cb.pack(fill='x', padx=12, pady=(0, 8))
-
-        # 分页条
+        # 分页条：先 pack，保证 list_box 不会把它挤掉
         from .pager import Pager
         self.pager = Pager(left, self, on_change=self.refresh)
+        self.pager.pack(side='bottom', fill='x', pady=(6, 0))
+
+        self.list_box.pack(fill='both', expand=True, padx=6)
 
         tk.Frame(self.paned, bg=th.line, width=1).pack(side='left', fill='y')
 
@@ -93,6 +87,8 @@ class NotePage(Page):
         self.body_holder = tk.Frame(right, bg=th.bg)
         self.body_holder.pack(fill='both', expand=True)
         self.canvas, self.read_box = self.scroll_area(self.body_holder)
+        # 渲染图片时保存 PhotoImage 引用，防止被垃圾回收变空白。
+        self._images = {}
 
     # ---------- 列表 ----------
     def refresh(self, view=None):
@@ -103,53 +99,22 @@ class NotePage(Page):
         keys = [k for k in self.kb.by_table.get(T_NOTE, [])
                 if self._passes(k)]
         self.count_lbl.configure(text=str(len(keys)))
-
-        # 列表内容没变（同一批笔记、同样顺序）就跳过重建
-        alone_mode = bool(getattr(self, 'alone_only', None)
-                          and self.alone_only.get())
-        sig = (self._list_sig(keys), alone_mode, len(self.kb.rel),
-               self.pager.page_no)
-        if not self._sig_changed('note_list', sig):
-            # 只更新分页条（页码可能变了）
-            self.pager.render(keys if not alone_mode
-                              else [k for k in keys if not self.kb.rel.get(k)])
-            return
-
+        # 重算整页（包括刷新当前条），不能只在切选笔记时重画阅读区。
+        previous = self.current
         clear(self.list_box)
-
+        self.pager.render(keys)
         if not keys:
             label(self.list_box, '还没有笔记', th, size=F9,
                   bg=th.soft).pack(anchor='w', padx=6, pady=8)
-            self.pager.render([])
+            self.current = None
             self.show_note(None)
             return
 
-        # 分组：有关联 / 无关联
-        linked = [k for k in keys if self.kb.rel.get(k)]
-        alone = [k for k in keys if not self.kb.rel.get(k)]
-
-        if getattr(self, 'alone_only', None) and self.alone_only.get():
-            if not alone:
-                label(self.list_box, '没有无关联的笔记', th, size=F9,
-                      bg=th.soft).pack(anchor='w', padx=6, pady=8)
-                self.pager.render([])
-                self.show_note(None)
-                return
-            page = self.pager.slice(alone)
-            self._group_head('无关联  %d 条' % len(alone))
-            for k in page:
-                self._list_item(k)
-            self.pager.render(alone)
-            if self.current not in page:
-                self.select(page[0])
-            return
-
-        # 普通模式：整列表一起分页
         page = self.pager.slice(keys)
         page_set = set(page)
-        linked_p = [k for k in page if k in page_set and self.kb.rel.get(k)]
+        self.current = previous if previous in page_set else page[0]
+        linked_p = [k for k in page if self.kb.rel.get(k)]
         alone_p = [k for k in page if not self.kb.rel.get(k)]
-
         if linked_p:
             if alone_p:
                 self._group_head('有关联  %d 条' % len(linked_p))
@@ -159,11 +124,7 @@ class NotePage(Page):
             self._group_head('无关联  %d 条' % len(alone_p))
             for k in alone_p:
                 self._list_item(k)
-
-        self.pager.render(keys)
-
-        if self.current is None or self.current not in page_set:
-            self.select(page[0])
+        self.show_note(self.current)
 
     def _group_head(self, text):
         th = self.theme
@@ -222,17 +183,47 @@ class NotePage(Page):
         self.title_lbl.configure(text=a.get('name', ''))
         content = a.get('content', '') or ''
         atts = self.kb.attachments(key)
+        rels = [self.kb.assets[r] for r in self.kb.rel.get(key, ())
+                if r in self.kb.assets]
 
-        if not content.strip() and not atts:
+        if not content.strip() and not atts and not rels:
             self.empty_state(self.read_box, '这条笔记还没有内容',
                              '点右上角「编辑」写点东西')
             return
+
+        # 关联放最上面，一眼能看到
+        if rels:
+            self._render_relations(rels)
 
         if content.strip():
             self.render_markdown(content)
 
         if atts:
             self._render_attachments(atts)
+
+    def _render_relations(self, rels):
+        """阅读区顶部的关联素材：点一下跳过去。"""
+        th = self.theme
+        row_bar = tk.Frame(self.read_box, bg=th.bg)
+        row_bar.pack(fill='x', pady=(0, 8))
+        tk.Label(row_bar, text='关联（%d）' % len(rels), bg=th.bg,
+                 fg=th.muted, font=(FONT, F9, 'bold')).pack(side='left')
+
+        for i, r in enumerate(rels):
+            name = r.get('name') or ''
+            chip = tk.Frame(row_bar, bg='#eef4ff', cursor='hand2')
+            chip.pack(side='left', padx=(8, 0))
+            tk.Label(chip, text='🔗', bg='#eef4ff', fg='#2563eb',
+                     font=(FONT, F9)).pack(side='left', padx=(6, 2))
+            tk.Label(chip, text=name, bg='#eef4ff', fg='#2563eb',
+                     font=(FONT, F9)).pack(side='left')
+            tk.Label(chip, text=r.get('type_label', ''), bg='#eef4ff',
+                     fg=th.muted, font=(FONT, F8)).pack(side='left',
+                                                       padx=(2, 6))
+            for w in (chip,) + tuple(chip.winfo_children()):
+                w.bind('<Button-1>',
+                       lambda e, k=(r.get('table'), r.get('id')):
+                       self.app.open_detail(k))
 
     def _render_attachments(self, atts):
         """阅读区下方的附件：点一下用系统默认程序打开。"""
@@ -290,15 +281,17 @@ class NotePage(Page):
                                    parent=self.app.root)
 
     def render_markdown(self, text):
-        """简易 Markdown 渲染：标题、列表、代码块、引用、双链。
+        """简易 Markdown 渲染：标题、列表、代码块、引用、双链、图片。
 
-        不追求严格语法，够看就行；有 markdown 库时用它转 HTML 再简析。
+        ![说明](附件路径) 使用本地图片（附件名或绝对路径），不加载网络地址。
         """
         th = self.theme
+        self._images = {}
         lines = text.split('\n')
         buf = []
         in_code = False
         code_buf = []
+        img_re = re.compile(r'^!\[([^\]]*)\]\(([^)]+)\)\s*$')
 
         def flush_para():
             if buf:
@@ -325,6 +318,11 @@ class NotePage(Page):
             if not s.strip():
                 flush_para()
                 continue
+            m_img = img_re.match(s.strip())
+            if m_img:
+                flush_para()
+                self._image(m_img.group(1), m_img.group(2).strip())
+                continue
             if s.startswith('#'):
                 flush_para()
                 level = len(s) - len(s.lstrip('#'))
@@ -347,6 +345,54 @@ class NotePage(Page):
         if in_code and code_buf:
             self._code('\n'.join(code_buf))
         flush_para()
+
+    def _image(self, alt, target):
+        """渲染本地图片：附件名或绝对路径；未知或远程则显示占位文字。"""
+        import os
+        th = self.theme
+        path = (target or '').strip().strip('<>')
+        if path.startswith(('http://', 'https://', 'data:')):
+            path = ''
+        full = ''
+        if os.path.isfile(path):
+            full = path
+        else:
+            # 先按附件素材名查找，再尝试其存储路径（支持 attach:1 引用）。
+            want = (path or '').split(':', 1)[-1]
+            for k in self.kb.by_table.get('attach', []):
+                a = self.kb.assets.get(k, {})
+                if (a.get('name') == path or a.get('path') == path
+                        or str(a.get('id')) == want):
+                    p = a.get('path') or ''
+                    full = os.path.join(self.kb.attachments_dir(), p)
+                    break
+        holder = tk.Frame(self.read_box, bg=th.bg)
+        holder.pack(fill='x', pady=6)
+        if not full or not os.path.isfile(full):
+            label(holder, '[图片：%s]（找不到 %s）' % (alt or '未命名', path),
+                  th, size=F9, fg=th.muted).pack(anchor='w')
+            return
+        try:
+            from PIL import Image, ImageTk
+            im = Image.open(full)
+            w, h = im.size
+            # 最宽适应阅读区，过大的图片先缩小，避免撑破窗口。
+            max_w = 680
+            if w > max_w:
+                h = max(1, int(h * max_w / w))
+                w = max_w
+            im = im.resize((w, h))
+            photo = ImageTk.PhotoImage(im)
+            self._images[(alt, target)] = photo
+            lbl = tk.Label(holder, image=photo, bg=th.bg, cursor='hand2')
+            lbl.pack(anchor='w')
+            lbl.bind('<Button-1>', lambda e, f=full: self._open_attachment(f))
+            if alt:
+                label(holder, alt, th, size=F9, fg=th.muted).pack(
+                    anchor='w', pady=(2, 0))
+        except Exception:
+            label(holder, '[图片：%s]（无法显示）' % (alt or path),
+                  th, size=F9, fg=th.muted).pack(anchor='w')
 
     def _heading(self, text, level):
         th = self.theme

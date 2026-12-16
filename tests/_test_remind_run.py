@@ -29,18 +29,18 @@ def check(label, got, want):
 # 用数据库副本，避免污染真实数据（分库结构：复制整个 kb/ 目录）
 import shutil
 import kb_core
-SRC = os.path.join(os.path.dirname(kb_core.DATA_DIR), 'data', 'kb')
-if not os.path.isdir(SRC):
-    SRC = os.path.join(kb_core.DATA_DIR, 'kb')
 TMPDIR = os.path.join(HERE, '_kb_tmp', 'remind_test')
 shutil.rmtree(TMPDIR, ignore_errors=True)
 os.makedirs(TMPDIR, exist_ok=True)
-if os.path.isdir(SRC):
-    shutil.copytree(SRC, os.path.join(TMPDIR, 'kb'))
-TMPDB = os.path.join(TMPDIR, 'kb.db')
 
 root = kb_gui.create_root()
 app = kb_gui.App(root, TMPDIR)
+# 自己生成种子数据，不依赖真实库
+import kb_seed as _seed_mod
+_seed_mod.bootstrap(app.kb)
+app.kb.reload()
+app.s.switch_mode(app.kb.mode_list()[0]['id'])
+app.refresh()
 root.update()
 
 # ---------- 运行代码 ----------

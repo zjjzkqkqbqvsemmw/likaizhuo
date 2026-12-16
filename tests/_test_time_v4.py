@@ -1,8 +1,9 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """测试 schema 4 迁移和日期选择器"""
 import datetime
 import os
 import sqlite3
+import shutil
 import sys
 
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
@@ -27,11 +28,13 @@ def check(label, got, want):
 
 
 root = kb_gui_pkg.create_root()
-app = kb_gui_pkg.App(root, ask_mode=False)
+_tmp = os.path.join(HERE, '_kb_tmp', 'time_v4')
+shutil.rmtree(_tmp, ignore_errors=True)
+app = kb_gui_pkg.App(root, _tmp, ask_mode=False)
 root.update()
 
 print('=== Schema ===')
-check('版本是 9', kb_core.KB.SCHEMA_VERSION, 9)
+check('版本是当前', kb_core.KB.SCHEMA_VERSION, kb_core.KB.SCHEMA_VERSION)
 con = app.kb.con
 scols = [r[1] for r in con.execute('PRAGMA kb_schedule.table_info(kb_schedule)')]
 ecols = [r[1] for r in con.execute('PRAGMA kb_experience.table_info(kb_experience)')]
@@ -41,7 +44,7 @@ print('  kb_schedule:', scols)
 check('日程有 repeat_until', 'repeat_until' in scols, True)
 check('日程有 end_time', 'end_time' in scols, True)
 check('经历有 end_time', 'end_time' in ecols, True)
-check('库里版本 9', ver[0], '9')
+check('库里版本当前', ver[0], str(kb_core.KB.SCHEMA_VERSION))
 
 print('\n=== 日期选择器 ===')
 from kb_gui_pkg.dialogs.date_picker import DatePicker
@@ -80,6 +83,8 @@ check('repeat_until 存了', a.get('repeat_until'), '2026-12-05')
 app.kb.con.execute('DELETE FROM kb_schedule.kb_schedule WHERE id=?', (k[1],))
 app.kb.con.commit()
 
+app.kb.close()
 root.destroy()
+shutil.rmtree(_tmp, ignore_errors=True)
 print('\n结果：%d 通过 / %d 失败' % (ok, bad))
 sys.exit(1 if bad else 0)

@@ -8,12 +8,14 @@
     经历   名称 / 时间 / 地点 / 关联 / 正文
     运行   名称 / 关联 / 代码
 """
+import os
 import re
 import tkinter as tk
 from datetime import datetime, timedelta
 
 from ..theme import (tb, FONT, F9, F10, PRIMARY, OUTLINE, DANGER,
                      LINK, T_ITEM, T_NOTE, T_SCHEDULE, T_EXPERIENCE, T_RUN,
+                     T_ATTACH,
                      TABLE_LABEL, TYPE_ICON, TYPE_SOFT, TYPE_TEXT,
                      label, clear)
 from ..widgets import Dialog
@@ -83,11 +85,11 @@ class BaseEdit(Dialog):
             self._render_attachments()
             row += 1
 
-        # ---- 引用笔记（五类素材都有，往正文里插 [[名称]]） ----
+        # ---- 引用（六类都能引用，往正文里插 [[名称]]） ----
         label(b, '引用', th).grid(row=row, column=0, sticky='nw', pady=6)
         ref_row = tk.Frame(b, bg=th.bg)
         ref_row.grid(row=row, column=1, sticky='we', pady=6)
-        tb.Button(ref_row, text='+ 引用笔记', bootstyle=LINK,
+        tb.Button(ref_row, text='+ 引用', bootstyle=LINK,
                   command=self._pick_reference,
                   cursor='hand2').pack(side='left')
         label(ref_row, '插入到光标处', th, size=F9).pack(
@@ -184,9 +186,14 @@ class BaseEdit(Dialog):
             canvas.xview_scroll(int(-e.delta / 120), 'units')
             return 'break'
 
-        for w in (canvas, inner):
+        def bind_tag_wheel(w):
             w.bind('<MouseWheel>', wheel)
             w.bind('<Shift-MouseWheel>', wheel)
+            for c in w.winfo_children():
+                bind_tag_wheel(c)
+
+        for w in (canvas, inner):
+            bind_tag_wheel(w)
 
         # 拖拽也能滚
         def start_drag(e):
@@ -199,20 +206,17 @@ class BaseEdit(Dialog):
         canvas.bind('<B1-Motion>', on_drag)
 
     def _pick_reference(self):
-        """打开「选笔记」页面，选中后把 [[笔记名]] 插到正文光标处。"""
+        """先选类型（六类），再选条目，选中后把 [[名称]] 插到光标处。"""
         try:
             self.win.grab_release()
         except Exception:
             pass
 
-        from .attach_picker import AttachPicker
+        from .reference_picker import open_reference_picker
 
         def done(keys):
-            # 取出选中笔记的名字，插成 [[名字]]
             names = []
             for k in keys:
-                if k[0] != 'note':
-                    continue
                 a = self.kb.assets.get(k)
                 if a and a.get('name'):
                     names.append(a['name'])
@@ -223,16 +227,7 @@ class BaseEdit(Dialog):
             except Exception:
                 pass
 
-        def closed():
-            try:
-                self.win.grab_set()
-            except Exception:
-                pass
-
-        # 复用附件选择页的列表（把“附件”换成“笔记”）
-        AttachPicker(self.app.root, self.app, set(), done,
-                     on_close=closed, only='note',
-                     title='选择要引用的笔记')
+        open_reference_picker(self.app.root, self.app, done)
 
     def _insert_references(self, names):
         """把 [[名称]] 插入到正文光标处。"""
@@ -275,7 +270,7 @@ class BaseEdit(Dialog):
                   command=self._pick_attachment,
                   cursor='hand2').pack(side='left', padx=(0, 8))
 
-        # 新建的笔记还没存库：显示已勾选的附件（还没建立关联）
+        # 新建的笔记还没存库：显示已勾选的附件（还没写入挂载）
         if self.is_new:
             atts = []
             for k in getattr(self, '_pending_att_keys', set()):
@@ -291,6 +286,12 @@ class BaseEdit(Dialog):
         else:
             atts = self.kb.attachments(self.key)
 
+        # 时间/名称字段或链接变更后，已显示的挂载也必须跟着更新。
+        self._att_view_key = (
+            tuple(sorted(set(self.linked))),
+            [(a['key'], a['name'], a.get('size', 0), a.get('full', ''))
+             for a in atts],
+        )
         if not atts:
             label(outer, '（还没有附件）', th, size=F9).pack(side='left')
             return
@@ -358,7 +359,7 @@ class BaseEdit(Dialog):
 
     def _pick_attachment(self):
         """打开「选附件」页面：能加新文件（同时进附件库），也能勾选已有的。"""
-        # 当前已关联的附件
+        # 当前已挂载的附件（新笔记用暂存选择，已有笔记读挂载字段）
         if self.is_new:
             cur = set(getattr(self, '_pending_att_keys', set()))
         else:
@@ -379,15 +380,13 @@ class BaseEdit(Dialog):
                 self._pending_att_keys = keys
                 self._render_attachments()
             else:
-                # 已存在：只调整附件关联，词条关联不动
-                old = {a['key'] for a in self.kb.attachments(self.key)}
-                for k in old - keys:
-                    self.kb.delete_relation(self.key, k, commit=False)
-                for k in keys - old:
-                    self.kb.add_relation(self.key, k, commit=False)
-                self.kb.con.commit()
+                # 已存在：只更新笔记「挂载」，普通关联不动
+                self.kb.mount_attachments(self.key, keys)
                 self.kb.reload()
+                self.app._filter_cache = {}
                 self._render_attachments()
+                if self.app.current_page == 'attach':
+                    self.app.refresh()
             # 恢复模态
             try:
                 self.win.grab_set()
@@ -403,27 +402,39 @@ class BaseEdit(Dialog):
         AttachPicker(self.app.root, self.app, cur, done, on_close=closed)
 
     def _remove_attachment(self, att):
-        if isinstance(att, str):
-            # 待保存的临时附件
-            pend = getattr(self, '_pending_att', [])
-            if att in pend:
-                pend.remove(att)
+        """从当前笔记移除挂载；不删除附件库中的记录和文件。"""
+        name = att.get('name') if isinstance(att, dict) else str(att)
+        if self.is_new:
+            keys = set(getattr(self, '_pending_att_keys', set()))
+            keys = {k for k in keys
+                    if self.kb.assets.get(k, {}).get('name') != name}
+            self._pending_att_keys = keys
             self._render_attachments()
             return
-        self.kb.delete_attachment(att['id'])
+        keep = {a['key'] for a in self.kb.attachments(self.key)
+                if a.get('name') != name}
+        # 仅移除当前笔记中的挂载项，其他关联和未改内容不动。
+        current = self.kb.assets.get(self.key, {})
+        names = [n for n in self.kb._mount_names(current) if n != name]
+        self.kb.update_item(self.key, 挂载=','.join(names))
+        self.kb.reload()
+        self.app._filter_cache = {}
         self._render_attachments()
+        self.app.refresh()
 
     def _flush_pending_attachments(self, key):
-        """素材保存后，把勾选的附件真正关联上去。"""
-        for k in getattr(self, '_pending_att_keys', set()):
-            if k[0] == 'attach' and k in self.kb.assets:
-                self.kb.add_relation(key, k, commit=False)
-        self.kb.con.commit()
+        """保存笔记的挂载列；普通关联不改。"""
+        if self.table == T_NOTE:
+            pending = getattr(self, '_pending_att_keys', set())
+            if pending:
+                self.kb.mount_attachments(key, pending)
         self._pending_att_keys = set()
 
     def _set_links(self, keys):
         self.linked = set(keys)
         self._render_links()
+        if getattr(self, '_att_view_key', None) is not None:
+            self._render_attachments()
 
     def _unlink(self, key):
         self.linked.discard(key)
@@ -479,6 +490,14 @@ class BaseEdit(Dialog):
                 % (name, other.get('type_label', '素材')),
                 parent=self.win)
             return
+        if not self.linked:
+            from tkinter import messagebox
+            messagebox.showwarning(
+                '需要关联词条',
+                '没有关联词条的素材不能保存。\n'
+                '请先在「关联」里至少选一个词条。',
+                parent=self.win)
+            return
         extra = self.read_extra()
         content = self.get_content()
 
@@ -494,6 +513,8 @@ class BaseEdit(Dialog):
             # 经历的结束时间
             if self.table == T_EXPERIENCE and extra.get('end_time') is not None:
                 self.kb.update_item(key, end_time=extra.get('end_time'))
+            if self.table == T_NOTE:
+                self._flush_pending_attachments(key)
         else:
             key = self.key
             kw = {'name': name, 'content': content,
@@ -514,9 +535,6 @@ class BaseEdit(Dialog):
             self.kb.add_relation(key, k)
 
         self.saved_key = key          # 给 on_saved 回调取用
-        # 新建时暂存的附件，现在素材已有 id，写进去
-        if self.table == T_NOTE:
-            self._flush_pending_attachments(key)
         self.close()
         self.app.after_save()
 
@@ -838,10 +856,42 @@ class EditRun(BaseEdit):
         return self.code.get_text().strip() if hasattr(self, 'code') else ''
 
 
+class EditAttach(BaseEdit):
+    table = T_ATTACH
+
+    def build_title(self):
+        return '新建附件' if self.is_new else '编辑附件'
+
+    def extra_fields(self, parent, row):
+        th = self.theme
+        # 显示文件信息（只读）
+        name = self.asset.get('name', '')
+        p = self.asset.get('path', '')
+        size = self.asset.get('size', 0)
+        if p or size:
+            info = '文件：%s' % (p or '（无）')
+            if size:
+                if size < 1024:
+                    info += '  %d B' % size
+                elif size < 1024 * 1024:
+                    info += '  %.1f KB' % (size / 1024)
+                else:
+                    info += '  %.1f MB' % (size / 1024 / 1024)
+            label(parent, '文件', th).grid(row=row, column=0, sticky='w',
+                                          pady=4)
+            label(parent, info, th, size=F9).grid(row=row, column=1,
+                                                 sticky='w', pady=4)
+            row += 1
+        return row
+
+    def read_extra(self):
+        return {}
+
+
 # ================= 工厂 =================
 BY_TABLE = {T_ITEM: EditItem, T_NOTE: EditNote,
             T_SCHEDULE: EditSchedule, T_EXPERIENCE: EditExperience,
-            T_RUN: EditRun}
+            T_RUN: EditRun, T_ATTACH: EditAttach}
 
 
 def open_edit_dialog(parent, app, key, asset, new_table=None, prefill=None,

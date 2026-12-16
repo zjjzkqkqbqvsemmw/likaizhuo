@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """经历页：时间视图（日/月/季/年） + 卡片列表
 
 日历折叠，默认直接看列表；展开后可按日、月、季、年筛选。
@@ -37,7 +37,7 @@ class ExperiencePage(Page):
         # 可折叠筛选栏
         bar_holder = tk.Frame(self, bg=th.bg)
         bar_holder.pack(fill='x', padx=S16, pady=(S8, 0))
-        self.cat_bar = FilterBar(bar_holder, self, full=False)
+        self.cat_bar = FilterBar(bar_holder, self, full=True)
         self.cat_bar.pack(fill='x')
 
         wrap = tk.Frame(self, bg=th.bg)
@@ -218,7 +218,7 @@ class ExperiencePage(Page):
     def _inline(self, parent, text, bg):
         th = self.theme
         pattern = re.compile(
-            r'(\[\[[^\]]+\]\])'      # [[引用]]
+            r'(\[\[\s+[^\[\]]+?\s+\]\])'      # [[引用]]
             r'|(\*\*.+?\*\*)'        # **加粗**
             r'|(\*[^*]+\*)'          # *斜体*
             r'|(`[^`]+`)')           # `代码`
@@ -239,7 +239,7 @@ class ExperiencePage(Page):
                 lb.pack(side='left')
                 if target:
                     lb.bind('<Button-1>',
-                            lambda e, k=target: self.app.open_note_window(k))
+                            lambda e, k=target: self.app.open_detail(k))
             elif seg.startswith('**'):
                 tk.Label(parent, text=seg[2:-2], bg=bg, fg=th.fg,
                          font=(FONT, F10, 'bold')).pack(side='left')
@@ -256,8 +256,8 @@ class ExperiencePage(Page):
                      justify='left').pack(side='left')
 
     def _find_note(self, name):
-        """按名字找一条笔记，找不到返回 None。"""
-        for k in self.kb.by_table.get(T_NOTE, []):
-            if self.kb.assets.get(k, {}).get('name') == name:
+        """按名字找任意素材（六类都找）。"""
+        for k, a in self.kb.assets.items():
+            if a.get('name') == name:
                 return k
         return None

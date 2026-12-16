@@ -28,6 +28,7 @@
   7. lastUsedAt 在五张素材表各存一列（当前不参与排序，保留字段）。
 """
 import os
+import re
 import sqlite3
 import sys
 from datetime import datetime
@@ -35,6 +36,16 @@ from datetime import datetime
 import kb_store
 import kb_initial
 import kb_index
+
+
+_DATA_VERSION = 0
+
+
+def _next_data_version():
+    """进程内的数据版本号：每次写入/重载都前进，缓存据此失效。"""
+    global _DATA_VERSION
+    _DATA_VERSION += 1
+    return _DATA_VERSION
 
 
 def _app_dir():
@@ -181,6 +192,7 @@ class KB:
             data_dir = path
         self.data_dir = data_dir
         self.path = os.path.join(data_dir, 'kb')   # 分库根目录
+        self.data_version = _next_data_version()
         os.makedirs(self.path, exist_ok=True)
 
         # 旧单文件库：如果存在且还没拆过，先迁移
@@ -201,9 +213,15 @@ class KB:
 
         # 字段索引（按首字母分文件夹，用于快速查找）
         self.idx = kb_index.IndexManager(data_dir)
+        # 关系变化时索引需要取到素材当前的 initial；不接 KB 会落到 '_' 桶。
+        self.idx._kb = self
         self.idx.start()
         if fresh_a and fresh_b:
             self.idx.rebuild(self.assets)
+
+    def _touch_data(self):
+        """写入后调用：换一个数据版本号，所有缓存据此失效。"""
+        self.data_version = _next_data_version()
 
     def _migrate_legacy(self, legacy_path):
         """把旧的单文件 kb.db 拆到分库结构里。"""
@@ -265,8 +283,8 @@ class KB:
     # result：运行类素材最近一次执行的输出
     EXTRA_COLS = ('content', 'time', 'reminded', 'result')
 
-    # 当前结构版本。改表结构时 +1，并在 _MIGRATIONS 里加一段。
-    SCHEMA_VERSION = 9
+    # 当前结构版本。改表结构时 +1，并在 _migrate 里加一段。
+    SCHEMA_VERSION = 11
 
     def _ensure_schema(self):
         cur = self.con.cursor()
@@ -317,6 +335,77 @@ class KB:
             except Exception:
                 pass
         self.con.commit()
+
+    def _mig_9_to_10(self):
+        """9 → 10：素材表加 ref_to / ref_by（引用关系）。"""
+        cur = self.con.cursor()
+        for t in (T_ITEM, T_NOTE, T_SCHEDULE, T_EXPERIENCE, T_RUN, T_ATTACH):
+            tbl = _SQL_TABLE.get(t, 'kb_' + t)
+            try:
+                have = {r[1] for r in cur.execute(
+                    "PRAGMA %s.table_info(%s)" % (tbl, tbl))}
+            except Exception:
+                continue
+            for col, default in (('ref_to', "''"), ('ref_by', "''")):
+                if col not in have:
+                    try:
+                        cur.execute(
+                            "ALTER TABLE %s.%s ADD COLUMN %s TEXT NOT NULL"
+                            " DEFAULT %s" % (tbl, tbl, col, default))
+                    except Exception:
+                        pass
+        self.con.commit()
+
+    def _mig_10_to_11(self):
+        """10 → 11：笔记单独加挂载（附件素材名）；旧关联中的附件迁入挂载。"""
+        cols = {r[1] for r in self.con.execute(
+            "PRAGMA kb_note.table_info(kb_note)")}
+        if '挂载' not in cols:
+            self.con.execute("ALTER TABLE kb_note.kb_note"
+                             " ADD COLUMN \"挂载\" TEXT NOT NULL DEFAULT ''")
+        # 历史版本的附件曾借用关联表，迁移后由笔记自己的挂载保存。
+        # 只转换附件，不触碰词条或其他素材的关联。
+        old_rel_rows = self.con.execute(
+            "SELECT a_table, a_id, b_table, b_id"
+            " FROM kb_relations.kb_relations"
+            " WHERE a_table=? OR b_table=?",
+            (T_ATTACH, T_ATTACH)).fetchall()
+        names = {'kb_note': {}, 'kb_attachment': {}}
+        for tbl in names:
+            for r in self.con.execute(
+                    "SELECT id, title FROM %s.%s" % (tbl, tbl)):
+                names[tbl][r[0]] = r[1] or ''
+        mounted = {}
+        for row in self.con.execute("SELECT id, \"挂载\" FROM kb_note.kb_note"):
+            mounted[row[0]] = [n for n in (row[1] or '').split(',') if n]
+        for r in old_rel_rows:
+            a, b = (r[0], r[1]), (r[2], r[3])
+            for owner, att in ((a, b), (b, a)):
+                if owner[0] != T_NOTE or att[0] != T_ATTACH:
+                    continue
+                name = names['kb_attachment'].get(att[1])
+                if name is None:
+                    continue
+                cur = mounted.setdefault(owner[1], [])
+                if name not in cur:
+                    cur.append(name)
+        for rid, names_list in mounted.items():
+            self.con.execute('UPDATE kb_note.kb_note SET "挂载"=? WHERE id=?',
+                             (','.join(names_list), rid))
+        self.con.commit()
+        # 仅在该附件完整迁进笔记挂载后才清理；无主的文件仍保留在附件库。
+        converted = set()
+        for r in old_rel_rows:
+            a, b = (r[0], r[1]), (r[2], r[3])
+            for owner, att in ((a, b), (b, a)):
+                if owner[0] == T_NOTE and names['kb_attachment'].get(att[1]) in mounted.get(owner[1], []):
+                    converted.add(tuple(r))
+        for r in converted:
+            self.con.execute(
+                "DELETE FROM kb_relations.kb_relations WHERE a_table=? AND a_id=?"
+                " AND b_table=? AND b_id=?", (r[0], r[1], r[2], r[3]))
+        if converted:
+            self.con.commit()
 
     @staticmethod
     def _ensure_indexes(cur):
@@ -415,6 +504,10 @@ class KB:
                8: self._mig_7_to_8,
                # 版本 8 → 9：去掉 created_at / lastUsedAt，只留 updated_at
                9: self._mig_8_to_9,
+                # 版本 9 → 10：加 ref_to / ref_by（引用关系）
+               10: self._mig_9_to_10,
+               # 版本 10 → 11：笔记挂载附件，位于笔记表自身
+               11: self._mig_10_to_11,
         }
         for v in range(old + 1, self.SCHEMA_VERSION + 1):
             fn = steps.get(v)
@@ -608,6 +701,8 @@ class KB:
                          " done INTEGER NOT NULL DEFAULT 0,"
                          " repeat_until TEXT NOT NULL DEFAULT '',"
                          " end_time TEXT NOT NULL DEFAULT '',")
+            elif t == T_NOTE:
+                extra = " \"挂载\" TEXT NOT NULL DEFAULT '',"
             elif t == T_EXPERIENCE:
                 extra = " end_time TEXT NOT NULL DEFAULT '',"
             elif t == T_ATTACH:
@@ -626,6 +721,8 @@ class KB:
                 " reminded INTEGER NOT NULL DEFAULT 0,"
                 " result TEXT NOT NULL DEFAULT '',"
                 " rel_names TEXT NOT NULL DEFAULT '',"
+                " ref_to TEXT NOT NULL DEFAULT '',"
+                " ref_by TEXT NOT NULL DEFAULT '',"
                 " updated_at TEXT NOT NULL DEFAULT '',"
                 " lastUsedAt TEXT,"
                 " initial TEXT NOT NULL DEFAULT ''%s)"
@@ -694,18 +791,61 @@ class KB:
                             " DEFAULT ''" % (table, c))
 
     # ================= 加载 =================
-    def _load(self):
-        cur = self.con.cursor()
+    def _load_assets_from_index(self):
+        """从 rel_names 索引里带 data 的主词条记录读取素材（不读素材主表）。"""
+        import json
+        found = {}
+        for t in TABLES:
+            tdir = os.path.join(self.path, 'kb_' + t, '_idx', 'rel_names')
+            if not os.path.isdir(tdir):
+                continue
+            for root, dirs, files in os.walk(tdir):
+                for fn in files:
+                    if not fn.endswith('.db'):
+                        continue
+                    con = None
+                    try:
+                        con = sqlite3.connect(os.path.join(root, fn))
+                        cols = {r[1] for r in con.execute('PRAGMA table_info(idx)')}
+                        if 'data' not in cols:
+                            continue
+                        for ot, oi, home, data in con.execute(
+                                'SELECT owner_table, owner_id, home_term, data '
+                                'FROM idx WHERE data IS NOT NULL'):
+                            d = json.loads(data)
+                            key = (ot, int(oi))
+                            d['key'] = key
+                            d['table'] = ot
+                            d['id'] = int(oi)
+                            d['home_term'] = home or ''
+                            d.setdefault('type_label', TABLE_LABEL.get(ot, ''))
+                            found[key] = d
+                    except Exception:
+                        pass
+                    finally:
+                        if con is not None:
+                            con.close()
+        if not found:
+            return False
+        for k in found:
+            self.assets[k] = found[k]
+        for t in TABLES:
+            self.by_table[t] = sorted([k for k in found if k[0] == t],
+                                      key=lambda x: x[1])
+        return True
 
-        self.assets = {}     # (table, id) -> {key, table, id, name, content, ...}
-        self.by_table = {t: [] for t in TABLES}
+    def _load_assets_from_main(self, cur):
+        """把旧素材主表读入内存：仅用于索引尚无主记录时的过渡/迁移。"""
         for t in TABLES:
             col = 'name' if t == T_ITEM else 'title'
             tbl = _table_sql(t)
             is_sched = (t == T_SCHEDULE)
             is_exp = (t == T_EXPERIENCE)
+            is_note = (t == T_NOTE)
             if is_sched:
                 extra_cols = ', repeat, done, repeat_until, end_time'
+            elif is_note:
+                extra_cols = ', "挂载"'
             elif is_exp:
                 extra_cols = ', end_time'
             elif t == T_ATTACH:
@@ -714,7 +854,8 @@ class KB:
                 extra_cols = ''
             for r in cur.execute(
                     "SELECT id, %s AS nm, content, time, reminded,"
-                    " result, rel_names, updated_at, lastUsedAt, initial%s"
+                    " result, rel_names, ref_to, ref_by, updated_at,"
+                    " lastUsedAt, initial%s"
                     " FROM %s ORDER BY id"
                     % (col, extra_cols, tbl)):
                 key = (t, r['id'])
@@ -727,6 +868,9 @@ class KB:
                     'reminded': int(r['reminded'] or 0),
                     'result': r['result'] or '',
                     'rel_names': r['rel_names'] or '',
+                    '挂载': (r['挂载'] or '') if is_note else '',
+                    'ref_to': r['ref_to'] or '',
+                    'ref_by': r['ref_by'] or '',
                     'updated_at': r['updated_at'] or '',
                     'lastUsedAt': r['lastUsedAt'] or '',
                     'initial': r['initial'] or '',
@@ -740,6 +884,14 @@ class KB:
                     'size': int(r['size'] or 0) if is_att else 0,
                 }
                 self.by_table[t].append(key)
+
+    def _load(self):
+        cur = self.con.cursor()
+
+        self.assets = {}     # (table, id) -> {key, table, id, name, content, ...}
+        self.by_table = {t: [] for t in TABLES}
+        if not self._load_assets_from_index():
+            self._load_assets_from_main(cur)
 
         # 关联：对称展开，只读一级
         self.rel = {}        # (table, id) -> set((table, id))
@@ -811,9 +963,14 @@ class KB:
     def add_relation(self, a, b, commit=True):
         """加一条双向平等关联。a/b 是 (table, id)。只存一行。
 
+        规则：关联的一端必须是词条（item）。两端都不是词条的不允许。
+
         同时更新两边素材的 rel_names（名字快照），用于快速读取。
         """
         if a == b:
+            return False
+        # 一端必须是词条
+        if a[0] != T_ITEM and b[0] != T_ITEM:
             return False
         lo, hi = (a, b) if _sort_key(*a) <= _sort_key(*b) else (b, a)
         self.con.execute(
@@ -829,6 +986,98 @@ class KB:
         if commit:
             self.con.commit()
         return True
+
+    def _index_update(self, key, old, new):
+        idx = getattr(self, 'idx', None)
+        if idx is not None:
+            try:
+                idx.on_update(key, old, new)
+            except Exception:
+                pass
+
+    def _refresh_refs(self, *keys):
+        """重算几个素材的 ref_to / ref_by。
+
+        ref_to  我正文里写了哪些 [[名字]]
+        ref_by  哪些素材的正文里写了我的 [[名字]]
+        """
+        import re
+        pattern = re.compile(r'\[\[([^\[\]]+)\]\]')
+
+        def names_of(body):
+            return [m.group(1).strip() for m in pattern.finditer(body or '')
+                    if m.group(1).strip()]
+
+        # 只保留真正存在的素材名（文档里的示例 [[笔记名]] 之类不算）
+        known = {a.get('name') for a in self.assets.values()
+                 if a.get('name')}
+
+        # 引用必须写成 [[ 名字 ]]（前后带空格）
+        # 没空格的 [[名字]] 不算引用（文档示例那种）
+        spaced = re.compile(r'\[\[\s+([^\[\]]+?)\s+\]\]')
+
+        def valid_names(body):
+            out = []
+            for m in spaced.finditer(body or ''):
+                n = m.group(1).strip()
+                if n and n in known:
+                    out.append(n)
+            return out
+
+        # 1. 重算 ref_to：传了 keys 就只算这几个，没传就算全部
+        target_keys = list(keys) or list(self.assets.keys())
+        changed = {}
+        for k in target_keys:
+            a = self.assets.get(k)
+            if not a:
+                continue
+            to = sorted(set(valid_names(a.get('content') or '')))
+            val = ','.join(to)
+            if (a.get('ref_to') or '') != val:
+                changed[k] = dict(a)
+                a['ref_to'] = val
+
+        # 2. 全局重算 ref_by：谁引用了谁
+        by_name = {a.get('name'): k for k, a in self.assets.items()
+                   if a.get('name')}
+        ref_by = {k: set() for k in self.assets}
+        for k, a in list(self.assets.items()):
+            for nm in valid_names(a.get('content') or ''):
+                target = by_name.get(nm)
+                if target and target != k:
+                    ref_by.setdefault(target, set()).add(a.get('name') or '')
+        for k, names in ref_by.items():
+            a = self.assets.get(k)
+            if not a:
+                continue
+            val = ','.join(sorted(n for n in names if n))
+            if (a.get('ref_by') or '') != val:
+                changed.setdefault(k, dict(a))
+                a['ref_by'] = val
+        if changed:
+            for k, old in changed.items():
+                self._index_update(k, old, self.assets[k])
+
+    def _replace_refs(self, old_name, new_name, attachment_key=None):
+        """正文里的 [[旧名]] 引用随改名一起替换。"""
+        if not old_name or not new_name or old_name == new_name:
+            return
+        old_tok = '[[%s]]' % old_name
+        new_tok = '[[%s]]' % new_name
+        for k, a in list(self.assets.items()):
+            if k == attachment_key or old_tok in (a.get('name') or ''):
+                continue
+            body = a.get('content') or ''
+            if old_tok in body:
+                try:
+                    ubody = body.replace(old_tok, new_tok)
+                    a['content'] = ubody
+                    idx = getattr(self, 'idx', None)
+                    if idx is not None:
+                        old = dict(a, ref_to=old_name if k[0] == 'item' else '')
+                        idx.on_update(k, old, a)
+                except Exception:
+                    pass
 
     def _refresh_rel_names(self, *keys):
         """重新写这几个素材的 rel_names 快照。
@@ -854,13 +1103,6 @@ class KB:
                 if oa is not None and oa.get('name'):
                     names.add(oa['name'])
             joined = ','.join(sorted(names))
-            tbl = _SQL_TABLE.get(key[0], 'kb_' + key[0])
-            try:
-                self.con.execute(
-                    "UPDATE %s.%s SET rel_names=? WHERE id=?"
-                    % (tbl, tbl), (joined, key[1]))
-            except Exception:
-                pass
             a = self.assets.get(key)
             if a is not None:
                 a['rel_names'] = joined
@@ -888,31 +1130,23 @@ class KB:
         return None
 
     def add_item(self, name, table=T_ITEM, content='', time='',
-                 path='', size=0, commit=True):
-        col = 'name' if table == T_ITEM else 'title'
+                 path='', size=0, commit=True, 挂载=''):
+        if table not in TABLES:
+            raise ValueError('未知素材类型：%s' % table)
         now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
         ini = kb_initial.first_letters(name)
-        if table == T_ATTACH:
-            cur = self.con.execute(
-                "INSERT INTO kb_attachment.kb_attachment"
-                "(%s, content, time, path, size, updated_at, lastUsedAt,"
-                " initial) VALUES(?,?,?,?,?,?,?,?)" % col,
-                (name, content, time, path, size, now, now, ini))
-        else:
-            cur = self.con.execute(
-                "INSERT INTO %s(%s, content, time, updated_at, lastUsedAt,"
-                " initial) VALUES(?,?,?,?,?,?)"
-                % (_table_sql(table), col),
-                (name, content, time, now, now, ini))
-        if commit:
-            self.con.commit()
-        key = (table, cur.lastrowid)
+        rid = max([a.get('id', 0) for kk, a in self.assets.items()
+                   if kk[0] == table] or [0]) + 1
+        key = (table, rid)
         # 同步内存缓存，紧接着读也能读到
         self.assets[key] = {
             'key': key, 'table': table, 'id': key[1],
             'name': name, 'type_label': TABLE_LABEL[table],
             'content': content, 'time': time,
             'reminded': 0, 'result': '',
+            'rel_names': '', 'ref_to': '', 'ref_by': '',
+            '挂载': 挂载 if table == T_NOTE else '',
+            'repeat': '', 'done': 0, 'repeat_until': '', 'end_time': '',
             'updated_at': now, 'lastUsedAt': now, 'initial': ini,
             'path': path if table == T_ATTACH else '',
             'size': size if table == T_ATTACH else 0,
@@ -928,6 +1162,13 @@ class KB:
                 idx.on_add(key, self.assets[key])
             except Exception:
                 pass
+        # 引用关系
+        try:
+            self._refresh_refs(key)
+            if commit:
+                self.con.commit()
+        except Exception:
+            pass
         return key
 
     # ================= 快照（备份表） =================
@@ -973,7 +1214,7 @@ class KB:
     def update_item(self, key, name=None, content=None, time=None,
                     result=None, reminded=None, repeat=None,
                     done=None, end_time=None, repeat_until=None,
-                    commit=True):
+                    commit=True, 挂载=None):
         """改名字 / 正文 / 时间 / 运行输出 / 提醒状态 / 重复 / 完成。
 
         repeat / done / repeat_until 只对日程有效；
@@ -1009,6 +1250,9 @@ class KB:
         if (is_sched or is_exp) and end_time is not None:
             sets.append('end_time=?')
             args.append(end_time)
+        if table == T_NOTE and 挂载 is not None:
+            sets.append('"挂载"=?')
+            args.append(挂载)
         if not sets:
             return False
         # 每次修改都刷新编辑时间；改名时重算首字母
@@ -1020,17 +1264,8 @@ class KB:
         if name is not None:
             sets.append('initial=?')
             args.append(kb_initial.first_letters(name))
-        args.append(rid)
-        self.con.execute("UPDATE %s SET %s WHERE id=?"
-                         % (_table_sql(table), ', '.join(sets)), args)
-        if commit:
-            self.con.commit()
-        # 改了时间就把提醒标记复位，允许再次提醒
-        if time is not None:
-            self.con.execute(
-                "UPDATE %s SET reminded=0 WHERE id=?" % _table_sql(table), (rid,))
-            if commit:
-                self.con.commit()
+        # 停止写主表：改动保存在内存里，末尾由 idx.on_update 写回索引主记录。
+        # （sets 仅用于判断有没有可改的字段）
 
         # ---- 同步内存缓存 ----
         a = self.assets.get(key)
@@ -1057,18 +1292,43 @@ class KB:
                 a['end_time'] = end_time
             if done is not None and is_sched:
                 a['done'] = int(done)
-        # 改了名字：所有关联到它的素材都要更新 rel_names
+            if 挂载 is not None and table == T_NOTE:
+                a['挂载'] = 挂载
+        # 改名要同步名字快照和引用，保证内存和磁盘都是新名。
         if name is not None:
+            if table == T_ATTACH and _before.get('name') != name:
+                self._rename_attachment_mounts(_before.get('name') or '', name)
             others = set(self.rel.get(key, ()))
             if others:
                 self._refresh_rel_names(key, *others)
                 if commit:
                     self.con.commit()
+            # 正文里的 [[旧名]] 引用也要跟着改
+            old_name = (_before.get('name') or '').strip()
+            if old_name and old_name != name:
+                self._replace_refs(old_name, name, key)
+                if commit:
+                    self.con.commit()
+                # 改完名字，全局重算引用关系
+                try:
+                    self._refresh_refs()
+                    if commit:
+                        self.con.commit()
+                except Exception:
+                    pass
         # 首字母变了就挪索引
         idx = getattr(self, 'idx', None)
         if idx is not None and a is not None:
             try:
                 idx.on_update(key, _before, a)
+            except Exception:
+                pass
+        # 引用关系重算（正文变了会影响）
+        if content is not None or name is not None:
+            try:
+                self._refresh_refs(key)
+                if commit:
+                    self.con.commit()
             except Exception:
                 pass
         return True
@@ -1132,13 +1392,11 @@ class KB:
             val = int(occ.timestamp())
         else:
             val = 1
-        self.con.execute("UPDATE %s SET reminded=? WHERE id=?" % _table_sql(table),
-                         (val, rid))
-        if commit:
-            self.con.commit()
         a = self.assets.get(key)
         if a:
+            old = dict(a)
             a['reminded'] = val
+            self._index_update(key, old, a)
 
     # ================= 日程完成 =================
     def complete_schedule(self, key, make_experience=True, commit=True):
@@ -1155,10 +1413,10 @@ class KB:
         if not a:
             return None
 
-        self.con.execute("UPDATE kb_schedule.kb_schedule SET done=1, reminded=1"
-                         " WHERE id=?", (rid,))
-        if commit:
-            self.con.commit()
+        old = dict(a)
+        a['done'] = 1
+        a['reminded'] = 1
+        self._index_update(key, old, a)
 
         exp_key = None
         if make_experience:
@@ -1182,14 +1440,12 @@ class KB:
         table, rid = key
         if table != T_SCHEDULE:
             return False
-        self.con.execute("UPDATE kb_schedule.kb_schedule SET done=0, reminded=0"
-                         " WHERE id=?", (rid,))
-        if commit:
-            self.con.commit()
         a = self.assets.get(key)
         if a:
+            old = dict(a)
             a['done'] = 0
             a['reminded'] = 0
+            self._index_update(key, old, a)
         return True
 
     # ================= 运行代码 =================
@@ -1345,40 +1601,119 @@ class KB:
                 idx.on_delete(key, _gone)
             except Exception:
                 pass
-        # 再删素材本身
-        self.con.execute("DELETE FROM %s WHERE id=?" % _table_sql(table), (rid,))
+        # 素材本体只在索引中；先提交关联删除，再从索引重载内存。
         if commit:
             self.con.commit()
         self.reload()
+        # 删掉之后：引用了它的地方，ref_to 不变但 ref_by 要重算
+        try:
+            self._refresh_refs()
+            if commit:
+                self.con.commit()
+        except Exception:
+            pass
         return True
 
     # ================= 附件 =================
+    @staticmethod
+    def _mount_names(note):
+        return [n for n in (note.get('挂载') or '').split(',') if n]
+
+    def _mounted_names(self):
+        names = set()
+        for key in self.by_table.get(T_NOTE, ()):
+            names.update(self._mount_names(self.assets.get(key, {})))
+        return names
+    def _set_mounts(self, note, names, commit=True):
+        names = list(dict.fromkeys(n for n in names if n))
+        value = ','.join(names)
+        return value if self.update_item(note['key'], 挂载=value,
+                                         commit=commit) else None
+
+    def _rename_attachment_mounts(self, old, new):
+        if old == new:
+            return
+        # 迁移原「挂载」的名字快照，保留其它挂载及快照历史。
+        for k in list(self.by_table.get(T_NOTE, ())):
+            a = self.assets[k]
+            names = self._mount_names(a)
+            if old and old in names:
+                self._set_mounts(a, [new if n == old else n for n in names],
+                                 commit=False)
+                updated = list(dict.fromkeys(new if n == old else n
+                                             for n in names))
+                self._rename_attachment_path(k, new, updated, old)
+
+    def _rename_attachment_path(self, note_key, new, mounts, old):
+        """物化引用文件：重命名后仍由同一源码读到原位置与内容。"""
+        body = self.assets[note_key].get('content') or ''
+        old_pat = '(?:%s|%s)' % (re.escape(old), re.escape(new))
+        pat = re.compile(r'(!\[[^\]]*\]\()\s*(%s)\s*(\))' % old_pat)
+        lines = []
+        for line in body.split('\n'):
+            # 与笔记渲染器的本地图片引用规则一致。
+            if pat.fullmatch(line) and new in mounts:
+                line = pat.sub(lambda m: m[1] + new + m[3], line)
+            lines.append(line)
+        ubody = '\n'.join(lines)
+        if ubody == body:
+            return
+        k = note_key
+        old = dict(self.assets[k])
+        self.assets[k]['content'] = ubody
+        self._index_update(k, old, self.assets[k])
+        self._refresh_refs(k)
+
+    def mount_attachments(self, key, keys):
+        """保存笔记挂载。keys 为附件素材 key；不写 kb_relations。"""
+        a = self.assets.get(key)
+        if not a or a.get('table') != T_NOTE:
+            return False
+        names = []
+        for k in keys:
+            if isinstance(k, str):
+                if ':' not in k:
+                    continue
+                k = tuple(k.split(':', 1))
+            if not isinstance(k, (tuple, list)) or len(k) != 2:
+                continue
+            try:
+                ak = (k[0], int(k[1]))
+            except (TypeError, ValueError):
+                continue
+            att = self.assets.get(ak)
+            if att and att.get('table') == T_ATTACH:
+                names.append(att['name'])
+        previous = self._mount_names(a)
+        if previous == names:
+            return False
+        return self._set_mounts(a, names) is not None
+
     def attachments_dir(self):
         """附件文件目录：data/kb/kb_attachment/files/"""
         return kb_store.attach_dir(self.data_dir)
 
     def attachments(self, key):
-        """某个素材关联的附件：[{key,id,name,path,size,full}]。
-
-        附件现在是独立素材，靠关联连过来。
-        """
-        if key is None:
+        """笔记「挂载」列引用的附件列表；不等于素材之间的关联。"""
+        note = self.assets.get(key)
+        if not note or note.get('table') != T_NOTE:
             return []
         base = self.attachments_dir()
+        by_name = {}
+        for k in self.by_table.get(T_ATTACH, ()):
+            a = self.assets[k]
+            by_name.setdefault(a.get('name') or '', a)
         out = []
-        for k in self.rel.get(key, ()):
-            if k[0] != T_ATTACH:
-                continue
-            a = self.assets.get(k)
+        for name in self._mount_names(note):
+            a = by_name.get(name)
             if a is None:
                 continue
             rel = a.get('path') or ''
             out.append({
-                'key': k, 'id': k[1], 'name': a.get('name', ''),
+                'key': a['key'], 'id': a['id'], 'name': a.get('name', ''),
                 'path': rel, 'size': a.get('size') or 0,
                 'full': os.path.join(base, rel) if rel else '',
             })
-        out.sort(key=lambda x: x['id'])
         return out
 
     def all_attachments(self):
@@ -1390,8 +1725,11 @@ class KB:
             if a is None:
                 continue
             rel = a.get('path') or ''
-            owners = [self.assets[x]['name'] for x in self.rel.get(k, ())
-                      if x in self.assets]
+            owners = [self.assets[nt]['name']
+                      for nt in self.by_table.get(T_NOTE, ())
+                      if self.assets[nt].get('挂载') and
+                      (a.get('name') in self._mount_names(self.assets[nt]) or
+                       a.get('key') in [x['key'] for x in self.attachments(nt)])]
             out.append({
                 'key': k, 'id': k[1], 'name': a.get('name', ''),
                 'path': rel, 'size': a.get('size') or 0,
@@ -1401,22 +1739,64 @@ class KB:
             })
         return out
 
-    def add_attachment(self, key, src_path, commit=True):
-        """把一个文件拷进 attachments/，建一条附件素材，并和 key 关联。
+    def add_attachment(self, key, src_path, commit=True, link_keys=None):
+        """上传新文件，创建附件素材；有 key 时只挂到该笔记一次。
 
-        返回附件素材 key；失败返回 None。
+        返回附件素材 key；重复挂载或失败返回 None，不复制文件。
         """
         import shutil
         if not os.path.isfile(src_path):
             return None
+        if key is not None:
+            note = self.assets.get(key)
+            if not note or note.get('table') != T_NOTE:
+                return None
+            name = os.path.basename(src_path)
+            existing = [a for a in self.attachments(key)
+                        if a.get('name') == name
+                        or a.get('path') == name]
+            if existing:
+                return None
         folder = self.attachments_dir()
         name = os.path.basename(src_path)
-        # 防止重名：同目录下已有同名就加序号
-        base, ext = os.path.splitext(name)
+        # 附件也必须有关联词条才录入：优先用调用方给的，其次跟随笔记的词条，
+        # 最后用现有“其他”词条；都没有就不新建附件。
+        linked = []
+        item_by_name = {a.get('name'): k for k, a in self.assets.items()
+                        if k[0] == T_ITEM and a.get('name')}
+        if link_keys:
+            linked = [k for k in link_keys
+                      if k[0] == T_ITEM and k in self.assets]
+        elif key is not None:
+            note_now = self.assets.get(key, {})
+            names = [x.strip() for x in
+                     (note_now.get('rel_names') or '').split(',') if x.strip()]
+            linked = [item_by_name[n] for n in names if n in item_by_name]
+        if not linked:
+            other = item_by_name.get('其他')
+            if other is not None:
+                linked = [other]
+        if not linked:
+            return None
+        # 用户取消新笔记的新增附件时，清理由这次选择创建、尚未挂载的记录。
+        # 其他素材、已挂载的附件不在此回收范围内。
+        for old_key in list(self.by_table.get(T_ATTACH, ())):
+            old = self.assets.get(old_key, {})
+            old_path = old.get('path') or ''
+            if (old_path == name and old_path
+                    and name not in self._mounted_names()):
+                full = os.path.join(folder, old_path)
+                if os.path.isfile(full) and os.path.samefile(src_path, full):
+                    self.delete_attachment(old_key[1], commit=commit)
+        # 不同文件同名时，文件名是素材名后缀；保留扩展名。
+        asset_name = name
         dest_name = name
         n = 2
-        while os.path.exists(os.path.join(folder, dest_name)):
-            dest_name = '%s_%d%s' % (base, n, ext)
+        while (os.path.exists(os.path.join(folder, dest_name))
+               or self.name_taken(asset_name)):
+            asset_name = '%s_%d%s' % (os.path.splitext(name)[0], n,
+                                      os.path.splitext(name)[1])
+            dest_name = asset_name
             n += 1
         dest = os.path.join(folder, dest_name)
         try:
@@ -1424,36 +1804,75 @@ class KB:
         except Exception:
             return None
 
-        rel = dest_name          # 只存文件名，实际目录由 attachments_dir() 给
+        rel = dest_name
         size = os.path.getsize(dest)
-        k = self.add_item(name, T_ATTACH, '', path=rel, size=size,
-                          commit=False)
         if key is not None:
-            self.add_relation(key, k, commit=False)
-        if commit:
-            self.con.commit()
+            # 先把挂载写入笔记；写入失败则撤销本次新建的附件和拷贝。
+            hold = self._mount_names(note)
+            if asset_name not in hold:
+                hold.append(asset_name)
+            if not self.update_item(key, 挂载=','.join(hold)):
+                try:
+                    os.remove(dest)
+                except OSError:
+                    pass
+                return None
+        try:
+            k = self.add_item(asset_name, T_ATTACH, '', path=rel, size=size,
+                              commit=commit)
+        except sqlite3.IntegrityError:
+            try:
+                os.remove(dest)
+            except OSError:
+                pass
+            return None
+        for lk in linked:
+            try:
+                self.add_relation(k, lk)
+            except Exception:
+                pass
         return k
 
     def delete_attachment(self, att_id, commit=True):
-        """删掉一个附件（记录 + 文件 + 关联）。"""
-        r = self.con.execute(
-            "SELECT path FROM kb_attachment.kb_attachment WHERE id=?",
-            (att_id,)).fetchone()
-        if r is None:
+        """删掉一个附件记录，清挂载与关联；文件仅属于该记录时一起删。"""
+        att = self.assets.get((T_ATTACH, att_id), {})
+        if not att:
             return False
+        path = att.get('path') or ''
         base = self.attachments_dir()
-        full = os.path.join(base, r['path'])
-        try:
-            if os.path.isfile(full):
-                os.remove(full)
-        except Exception:
-            pass
+        full = os.path.join(base, path)
         self.con.execute("DELETE FROM kb_relations.kb_relations WHERE"
                          " (a_table=? AND a_id=?) OR (b_table=? AND b_id=?)",
                          (T_ATTACH, att_id, T_ATTACH, att_id))
-        self.con.execute("DELETE FROM kb_attachment.kb_attachment WHERE id=?", (att_id,))
+        name = att.get('name', '')
+        if name:
+            for nt in self.by_table.get(T_NOTE, ()):
+                note = self.assets[nt]
+                names = self._mount_names(note)
+                if name in names:
+                    self._set_mounts(note, [n for n in names if n != name])
+        self.assets.pop((T_ATTACH, att_id), None)
+        if (T_ATTACH, att_id) in self.by_table.get(T_ATTACH, []):
+            self.by_table[T_ATTACH].remove((T_ATTACH, att_id))
+        idx = getattr(self, 'idx', None)
+        if idx is not None and att:
+            try:
+                idx.on_delete((T_ATTACH, att_id), att)
+            except Exception:
+                pass
+        if att:
+            self.order = [k for k in self.order if k != (T_ATTACH, att_id)]
+            self.order_index = {k: n for n, k in enumerate(self.order)}
         if commit:
             self.con.commit()
+        if not any(a.get('path') == path and k != (T_ATTACH, att_id)
+                   for k in self.by_table.get(T_ATTACH, ())
+                   for a in [self.assets.get(k, {})]):
+            try:
+                if os.path.isfile(full):
+                    os.remove(full)
+            except OSError:
+                pass
         return True
 
     def delete_relation(self, a, b, commit=True):
@@ -1469,6 +1888,8 @@ class KB:
         if r is not None:
             r.get(a, set()).discard(b)
             r.get(b, set()).discard(a)
+        self._rel_rows = [row for row in getattr(self, '_rel_rows', ())
+                          if row not in ((lo, hi), (hi, lo))]
         self._refresh_rel_names(a, b)
         if commit:
             self.con.commit()
@@ -1490,6 +1911,7 @@ class KB:
                     (lo[0], lo[1], hi[0], hi[1]))
         if commit:
             self.con.commit()
+        self._touch_data()
 
     def get_asset(self, key):
         return self.assets.get(key)
@@ -1539,6 +1961,7 @@ class KB:
         # 同步内存
         self.mode_links.setdefault(a, set()).add(b)
         self.mode_links.setdefault(b, set()).add(a)
+        self._touch_data()
         return True
 
     def unlink_modes(self, a, b, commit=True):
@@ -1550,6 +1973,7 @@ class KB:
             con.commit()
         self.mode_links.get(a, set()).discard(b)
         self.mode_links.get(b, set()).discard(a)
+        self._touch_data()
         return True
 
     def set_mode_links(self, mode_id, other_ids, commit=True):
@@ -1562,6 +1986,7 @@ class KB:
             self.link_modes(mode_id, x, commit=False)
         if commit:
             self.con.commit()
+        self._touch_data()
         return True
 
     def add_mode(self, name, copy_top_from=None, commit=True):

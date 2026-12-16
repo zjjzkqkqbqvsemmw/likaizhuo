@@ -1,6 +1,7 @@
 ﻿# -*- coding: utf-8 -*-
 """精简重构后的完整回归测试"""
 import os
+import shutil
 import sys
 
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
@@ -25,7 +26,16 @@ def check(label, got, want):
 
 
 root = kb_gui.create_root()
-app = kb_gui.App(root, ask_mode=False)
+_fixture = os.path.join(HERE, '_kb_tmp', 'fixture_data')
+shutil.rmtree(_fixture, ignore_errors=True)
+os.makedirs(_fixture, exist_ok=True)
+import kb_seed as _seed_mod
+app = kb_gui.App(root, _fixture, ask_mode=False)
+_seed_mod.bootstrap(app.kb)
+app.kb.reload()
+app.s.switch_mode(app.kb.mode_list()[0]['id'])
+app.refresh()
+
 root.update()
 
 # ---------- 主窗口 ----------

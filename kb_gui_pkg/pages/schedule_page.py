@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """日程页：时间视图（日/月/季/年） + 日程列表
 
 日历折叠，默认直接看列表；展开后可按日、月、季、年筛选。
@@ -23,7 +23,7 @@ class SchedulePage(Page):
         th = self.theme
         bar_holder = tk.Frame(self, bg=th.bg)
         bar_holder.pack(fill='x', padx=S16, pady=(S8, 0))
-        self.cat_bar = FilterBar(bar_holder, self, full=False)
+        self.cat_bar = FilterBar(bar_holder, self, full=True)
         self.cat_bar.pack(fill='x')
 
         wrap = tk.Frame(self, bg=th.bg)

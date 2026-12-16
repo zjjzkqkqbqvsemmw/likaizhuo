@@ -31,7 +31,7 @@ class RunPage(Page):
         # 可折叠筛选栏
         bar_holder = tk.Frame(self, bg=th.bg)
         bar_holder.pack(fill='x', padx=S16, pady=(S8, 0))
-        self.cat_bar = FilterBar(bar_holder, self, full=False)
+        self.cat_bar = FilterBar(bar_holder, self, full=True)
         self.cat_bar.pack(fill='x')
 
         # 左右分栏：左列表 240，右编辑区
@@ -54,15 +54,7 @@ class RunPage(Page):
         self.list_box = tk.Frame(left, bg=th.soft)
         self.list_box.pack(fill='both', expand=True, padx=6)
 
-        # 「只看无关联」开关
-        self.alone_only = tk.BooleanVar(value=False)
-        cb = tk.Checkbutton(left, text='只看无关联', variable=self.alone_only,
-                            command=self.refresh, bg=th.soft, fg=th.muted,
-                            font=(FONT, 9), activebackground=th.soft,
-                            selectcolor='#ffffff', bd=0, cursor='hand2')
-        cb.pack(fill='x', padx=12, pady=(0, 8))
-
-        # 分页条
+        # 分页条（不再提供只看无关联开关）
         from .pager import Pager
         self.pager = Pager(left, self, on_change=self.rebuild_list)
 
@@ -160,18 +152,6 @@ class RunPage(Page):
                 if self._passes(k)]
         self.count_lbl.configure(text=str(len(keys)))
 
-        # 列表内容没变就跳过重建
-        alone_mode = bool(getattr(self, 'alone_only', None)
-                          and self.alone_only.get())
-        sig = (self._list_sig(keys), alone_mode, len(self.kb.rel),
-               self.pager.page_no if hasattr(self, 'pager') else 1)
-        if not self._sig_changed('run_list', sig):
-            if hasattr(self, 'pager'):
-                self.pager.render(keys if not alone_mode
-                                  else [k for k in keys
-                                        if not self.kb.rel.get(k)])
-            return
-
         clear(self.list_box)
 
         if not keys:
@@ -181,24 +161,7 @@ class RunPage(Page):
 
         # 分组：有关联 / 无关联
         linked = [k for k in keys if self.kb.rel.get(k)]
-        alone = [k for k in keys if not self.kb.rel.get(k)]
-
-        if getattr(self, 'alone_only', None) and self.alone_only.get():
-            if not alone:
-                label(self.list_box, '没有无关联的脚本', th, size=F9,
-                      bg=th.soft).pack(anchor='w', padx=6, pady=8)
-                self.pager.render([])
-                return
-            page = self.pager.slice(alone)
-            self._group_head('无关联  %d 条' % len(alone))
-            for k in page:
-                self._list_item(k)
-            self.pager.render(alone)
-            if self.current not in page:
-                self.select(page[0])
-            return
-
-        # 普通模式：整列表一起分页
+        # 整列表一起分页（不再提供只看无关联筛选）
         page = self.pager.slice(keys)
         page_set = set(page)
         linked_p = [k for k in page if self.kb.rel.get(k)]

@@ -1,6 +1,7 @@
 ﻿# -*- coding: utf-8 -*-
 """测试代码高亮接入界面：编辑弹窗 + 详情显示"""
 import os
+import shutil
 import sys
 
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
@@ -26,7 +27,16 @@ def check(label, got, want):
 
 
 root = kb_gui.create_root()
-app = kb_gui.App(root)
+_fixture = os.path.join(HERE, '_kb_tmp', 'fixture_data')
+shutil.rmtree(_fixture, ignore_errors=True)
+os.makedirs(_fixture, exist_ok=True)
+import kb_seed as _seed_mod
+app = kb_gui.App(root, _fixture, ask_mode=False)
+_seed_mod.bootstrap(app.kb)
+app.kb.reload()
+app.s.switch_mode(app.kb.mode_list()[0]['id'])
+app.refresh()
+
 root.update()
 
 check('Pygments 可用', HAS_PYGMENTS, True)

@@ -27,7 +27,15 @@ import shutil
 _tmp = os.path.join(HERE, '_kb_tmp', 'scheme3')
 shutil.rmtree(_tmp, ignore_errors=True)
 os.makedirs(_tmp, exist_ok=True)
-app = kb_gui_pkg.App(root, _tmp)
+_fixture = os.path.join(HERE, '_kb_tmp', 'fixture_data')
+shutil.rmtree(_fixture, ignore_errors=True)
+os.makedirs(_fixture, exist_ok=True)
+app = kb_gui_pkg.App(root, _fixture, ask_mode=False)
+import kb_seed as _seed_mod
+_seed_mod.bootstrap(app.kb)
+app.kb.reload()
+app.s.switch_mode(app.kb.mode_list()[0]['id'])
+app.refresh()
 root.update()
 
 check('顶栏有模式按钮 + 新建素材',

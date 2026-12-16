@@ -16,6 +16,44 @@ from ..theme import (tb, FONT, F9, F10, F11, OUTLINE, LINK,
 from ..widgets import HScroll, Chip
 
 
+class _ChipGroup:
+    """一组按 key 复用的 Chip：同一条标签只改状态/角标，不销毁重建。"""
+
+    def __init__(self, parent, bg):
+        self.bg = bg
+        self.frame = tk.Frame(parent, bg=bg)
+        self.frame.pack(side='left')
+        self.chips = {}
+
+    def sync(self, items, on_click, size='md', gap=S8, pady=0):
+        wanted = {it['key']: it for it in items}
+        for k in list(self.chips):
+            if k not in wanted:
+                try:
+                    self.chips.pop(k).destroy()
+                except Exception:
+                    pass
+        for it in items:
+            k = it['key']
+            c = self.chips.get(k)
+            if c is None:
+                c = Chip(self.frame, it['name'], it['state'],
+                         lambda kk=k: on_click(kk), self.bg,
+                         size=it.get('size', size),
+                         badge=it.get('badge', ''),
+                         tip=it.get('tip') or Chip.state_tip(it['name'],
+                                                             it['state']))
+                self.chips[k] = c
+            else:
+                c.set_state(it['state'], it.get('badge'))
+        # 只重排、不重建：全部先脱离，再按最新顺序放回去。
+        for c in self.chips.values():
+            c.pack_forget()
+        for it in items:
+            c = self.chips[it['key']]
+            c.pack(side='left', padx=(0, gap), pady=pady)
+
+
 class FilterBar(tk.Frame):
     """筛选栏：可折叠，三区块（一级分类 / 展开行 / 动态标签）。
 
@@ -32,6 +70,17 @@ class FilterBar(tk.Frame):
         self.expanded = False        # 默认折叠
         self._has_cond = False
         th = self.theme
+        self._top_bar = None
+        self._top_group = None
+        self._top_edit = None
+        self._exp_rows = {}
+        self._exp_empty = None
+        self.exp_bars = []
+        self._dyn_bar = None
+        self._dyn_group = None
+        self._dyn_lbl = None
+        self._dyn_more = None
+        self.dyn_bar = None
 
         # ---------- 折叠头 ----------
         self.head = tk.Frame(self, bg=th.bg, cursor='hand2')
@@ -118,31 +167,7 @@ class FilterBar(tk.Frame):
             self.clear_btn.pack_forget()
 
         if self.expanded:
-            # 内容没变就只更新标签状态，不重建控件（省掉大量 destroy/create）
-            sig = self._signature(view)
-            if sig == getattr(self, '_last_sig', None):
-                self._apply_states(view)
-            else:
-                self._last_sig = sig
-                self._render_all()
-
-    def _signature(self, v):
-        """影响分类栏结构的东西：标签集合 + 展开行 + 动态标签 + 选中项。"""
-        bar = v.get('bar') or {}
-        parts = []
-        top = bar.get('top') or []
-        parts.append(tuple(t.get('name') for t in top))
-        rows = bar.get('expand_rows') or []
-        parts.append(tuple((r.get('head', {}).get('name'),
-                            tuple(x.get('name') for x in (r.get('related') or [])))
-                           for r in rows))
-        dyn = bar.get('dynamic') or {}
-        parts.append(tuple(d.get('name') for d in (dyn.get('tags') or [])))
-        parts.append(dyn.get('more') or 0)
-        sel = v.get('selected') or set()
-        parts.append(tuple(sorted(sel)))
-        return tuple(parts)
-
+            self._render_all()
     def _apply_states(self, v):
         """内容没变时：只把每个标签的颜色/提示更新到当前状态。"""
         bar = v.get('bar') or {}
@@ -187,76 +212,113 @@ class FilterBar(tk.Frame):
 
     def _render_top(self, v):
         th = self.theme
-        clear(self.top_wrap)
-        # 一级分类：标签多了横向滚动
-        bar = HScroll(self.top_wrap, th.bg, height=40)
-        bar.pack(fill='x', pady=2)
-        for t in v['bar']['top']:
-            tip = Chip.state_tip(t['name'], t['state'])
-            Chip(bar.body, t['name'], t['state'],
-                 lambda k=t['key']: self.on_click(k), th.bg,
-                 badge=t['badge'], tip=tip).pack(side='left',
-                                                padx=(0, S8), pady=2)
-        tb.Button(bar.body, text='+ 编辑', bootstyle=LINK,
-                  command=self.app.open_top_editor,
-                  cursor='hand2').pack(side='left', padx=(S4, 0))
-        bar.finish()
+        if self._top_bar is None:
+            # 一级分类：标签多了横向滚动；整条只建一次。
+            bar = HScroll(self.top_wrap, th.bg, height=40)
+            bar.pack(fill='x', pady=2)
+            self._top_bar = bar
+            self._top_group = _ChipGroup(bar.body, th.bg)
+            self._top_edit = tb.Button(
+                bar.body, text='+ 编辑', bootstyle=LINK,
+                command=self.app.open_top_editor, cursor='hand2')
+            self._top_edit.pack(side='left', padx=(S4, 0))
+        items = [{'key': t['key'], 'name': t['name'], 'state': t['state'],
+                  'badge': t.get('badge', '')}
+                 for t in v['bar']['top']]
+        self._top_group.sync(items, self.on_click, gap=S8, pady=2)
+        self._top_bar.finish()
 
     def _render_expand(self, v):
         th = self.theme
-        clear(self.exp_wrap)
-        self.exp_bars = []
         rows = v['bar']['expand_rows']
+        active = {r['head']['key'] for r in rows}
+        # 不再 rebuild 整栏：只销毁已经取消选中的行，其余行保留复用。
+        for k in list(self._exp_rows):
+            if k not in active:
+                try:
+                    self._exp_rows.pop(k)['bar'].destroy()
+                except Exception:
+                    pass
         if not rows:
-            label(self.exp_wrap, '（没有选中任何标签）', th,
-                  size=F9).pack(anchor='w', pady=2)
+            if self._exp_empty is None:
+                self._exp_empty = label(self.exp_wrap, '（没有选中任何标签）',
+                                        th, size=F9)
+            self._exp_empty.pack(anchor='w', pady=2)
+            self.exp_bars = []
             return
+        if self._exp_empty is not None:
+            self._exp_empty.pack_forget()
+        self.exp_bars = []
         for row in rows:
-            bar = HScroll(self.exp_wrap, th.bg, height=40)
-            bar.pack(fill='x', pady=2)
             h = row['head']
-            Chip(bar.body, h['name'], h['state'],
-                 lambda k=h['key']: self.on_click_row_head(k), th.bg,
-                 badge=h['badge']).pack(side='left')
-            label(bar.body, '›', th, size=F11).pack(side='left', padx=10)
-            for r in row['related']:
-                Chip(bar.body, r['name'], r['state'],
-                     lambda k=r['key']: self.on_click(k), th.bg,
-                     size='sm', badge=r['badge']).pack(side='left',
-                                                       padx=(0, 6))
+            hk = h['key']
+            ent = self._exp_rows.get(hk)
+            if ent is None:
+                bar = HScroll(self.exp_wrap, th.bg, height=40)
+                hg = _ChipGroup(bar.body, th.bg)
+                sep = label(bar.body, '›', th, size=F11)
+                sep.pack(side='left', padx=10)
+                rg = _ChipGroup(bar.body, th.bg)
+                ent = {'bar': bar, 'head_group': hg, 'rel_group': rg,
+                       'sep': sep}
+                self._exp_rows[hk] = ent
+            ent['head_group'].sync(
+                [{'key': hk, 'name': h['name'], 'state': h['state'],
+                  'badge': h.get('badge', '')}],
+                self.on_click_row_head, gap=0)
+            related = [{'key': r['key'], 'name': r['name'],
+                        'state': r['state'], 'badge': r.get('badge', ''),
+                        'size': 'sm'}
+                       for r in row['related']]
+            ent['rel_group'].sync(related, self.on_click, size='sm', gap=6)
+            bar = ent['bar']
+            bar.pack_forget()
+            bar.pack(fill='x', pady=2)
             bar.finish()
             self.exp_bars.append(bar)
 
     def _render_dyn(self, v):
         th = self.theme
-        clear(self.dyn_wrap)
         d = v['bar']['dynamic']
         if d.get('hidden'):
+            if self._dyn_bar is not None:
+                self._dyn_bar.pack_forget()
+            self.dyn_bar = None
             return
-        bar = HScroll(self.dyn_wrap, th.bg, height=40)
-        bar.pack(fill='x')
-        label(bar.body, '动态标签 %d' % d['total'], th,
-              size=F9).pack(side='left', padx=(0, S8))
-        for x in d['items']:
-            tip = Chip.state_tip(x['name'], x['state'])
-            Chip(bar.body, x['name'], x['state'],
-                 lambda k=x['key']: self.on_click(k), th.bg,
-                 size='sm', tip=tip).pack(side='left', padx=(0, 6), pady=2)
+        if self._dyn_bar is None:
+            bar = HScroll(self.dyn_wrap, th.bg, height=40)
+            self._dyn_lbl = label(bar.body, '', th, size=F9)
+            self._dyn_lbl.pack(side='left', padx=(0, S8))
+            self._dyn_group = _ChipGroup(bar.body, th.bg)
+            self._dyn_more = tb.Button(
+                bar.body, text='', bootstyle=LINK,
+                command=self.app.on_more, cursor='hand2')
+            self._dyn_bar = bar
+        bar = self._dyn_bar
+        if not bar.winfo_manager():
+            bar.pack(fill='x')
+        self._dyn_lbl.configure(text='动态标签 %d' % d['total'])
+        items = [{'key': x['key'], 'name': x['name'], 'state': x['state'],
+                  'badge': x.get('badge', ''), 'size': 'sm'}
+                 for x in d['items']]
+        self._dyn_group.sync(items, self.on_click, size='sm', gap=6, pady=2)
         if d['more']:
-            tb.Button(bar.body, text='+ 更多(%d)' % d['more'],
-                      bootstyle=LINK, command=self.app.on_more,
-                      cursor='hand2').pack(side='left', padx=(S4, 0))
+            self._dyn_more.configure(text='+ 更多(%d)' % d['more'])
+            if not self._dyn_more.winfo_manager():
+                self._dyn_more.pack(side='left', padx=(S4, 0))
+        else:
+            self._dyn_more.pack_forget()
         bar.finish()
         self.dyn_bar = bar
 
     # ---------- 交互 ----------
     def on_click(self, key):
         self.app.s.click_tag(key)
-        self.app.refresh()
+        self.app.schedule_refresh(70)
 
     def on_click_row_head(self, key):
         self.app.s.click_row_head(key)
-        self.app.refresh()
+        self.app.schedule_refresh(70)
 
     def on_clear(self):
         self.app.on_clear()

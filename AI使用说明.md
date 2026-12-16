@@ -25,6 +25,12 @@
 知识库_cli.exe <命令> [参数] [--json]
 ```
 
+> **重要（本机路径）**：要读写正式库，必须用已安装的程序：
+> `%LOCALAPPDATA%\Programs\知识库\知识库_cli.exe`
+> 程序会读自己所在目录的 `data/`。**不要**运行源码工作区里的
+> `发行版\知识库_cli.exe`、`dist\知识库_cli\知识库_cli.exe` 或 `build\...` 副本——
+> 它们各自带一份空 `data/`，读出来是 0 条素材、0 个模式。
+
 `--json` 让输出变成标准 JSON，方便程序解析。
 
 ### 命令一览
@@ -104,8 +110,8 @@ data/kb/
 ├── kb_run/                     运行
 ├── kb_attachment/              附件
 │   ├── kb_attachment.db
-│   ├── files/                  附件文件本身
-│   └── _idx/
+│   └── files/                  附件文件本身
+├── kb_attach/_idx/             附件的字段索引
 ├── kb_relations/               关联
 ├── kb_modes/                   模式
 ├── kb_top/                     模式的一级分类
@@ -159,21 +165,30 @@ kb_backup         id, owner_table, owner_id, data(JSON), created_at
 
 ### 字段索引
 
-**每个素材表下有一个 `_idx/`：**
+**每类素材下有一个 `_idx/`，现行是五套字段索引：**
 
 ```
-_idx/initial/s/s.db          首字母 s 的素材
-_idx/updated_at/2026-12/...  12 月改过的
-_idx/rel_names/水果/...      关联了「水果」的
+_idx/updated_at/2026-12/s/2026-12.db    12 月改过、首字母是 s 的素材
+_idx/lastUsedAt/2026-12/s/2026-12.db    12 月用过、首字母是 s 的素材
+_idx/rel_names/水果/s/水果.db            关联了「水果」、首字母是 s 的素材
+_idx/我引用的/<被引用素材名>/<首字母>/<名字>.db
+_idx/引用我的/<引用者名>/<首字母>/<名字>.db
 ```
 
-**每个索引库里只有一张表：**
+层级是：**类型 → 五套字段索引 → 各自属性（月份 / 词条名 / 素材名）→ 首字母 → 小库**。
+`initial` 已取消，不再是一级索引；首字母只作为桶下面的子层。附件索引沿用在 `kb_attach/_idx/`。
+
+**每个索引库里的表：**
 
 ```sql
-idx(owner_table TEXT, owner_id INTEGER)
+idx(owner_table TEXT, owner_id INTEGER,
+    home_term TEXT, data TEXT)
 ```
 
-**只存 id，用于快速定位。**
+- `home_term`：主词条——整条完整记录放在哪个词条桶。有关联词条时取排序后的第一个。
+- `data`：**只有主词条桶的那一条非空**，存整条素材（JSON）；`updated_at`、`lastUsedAt`、`我引用的`、`引用我的` 以及同一素材的其他词条桶，只存编号（`owner_table` + `owner_id`）和主词条两样用于定位，`data` 为空。
+- 没有关联词条的素材不能录入，没有兜底桶。
+- 读取素材从 `_idx/rel_names` 里 `data` 非空的主记录读；素材主表停用（待清理）。
 
 ---
 

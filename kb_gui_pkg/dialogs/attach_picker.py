@@ -23,12 +23,15 @@ class AttachPicker(Dialog):
                  only='attach', title='选择附件'):
         self.app = app
         self.kb = app.kb
+        self._added_keys = []
+        self._visible = set()
         self.on_done = on_done
         self.on_close = on_close
         self.only = only            # 'attach' 选附件 / 'note' 选笔记
         # 防止重复触发（点确定后又点取消）
         self._finished = False
         self.chosen = set(selected or ())
+        self._initial = set(selected or ())
         super().__init__(parent, app.theme, title,
                          size='820x640')
         th = app.theme
@@ -36,7 +39,7 @@ class AttachPicker(Dialog):
         # 筛选栏
         bar_holder = tk.Frame(self.body, bg=th.bg)
         bar_holder.pack(fill='x', pady=(0, S8))
-        self.cat_bar = FilterBar(bar_holder, self, full=False)
+        self.cat_bar = FilterBar(bar_holder, self, full=True)
         self.cat_bar.pack(fill='x')
 
         # 标题行
@@ -52,7 +55,7 @@ class AttachPicker(Dialog):
                       cursor='hand2').pack(side='right')
 
         label(self.body, '勾选要引用到正文里的笔记。' if self.only == 'note'
-              else '勾选要关联到这条素材的附件。',
+              else '只选择要挂到当前笔记的附件。新文件添加后仍须保存笔记才会写入挂载。',
               th, size=F9).pack(anchor='w', pady=(4, S8))
 
         # 列表区域（可滚动）
@@ -79,6 +82,8 @@ class AttachPicker(Dialog):
             return 'break'
         self.canvas.bind('<MouseWheel>', wheel)
         self.list_box.bind('<MouseWheel>', wheel)
+        self.canvas._wheel_canvas = self.canvas
+        self.list_box._wheel_canvas = self.canvas
 
         self.add_buttons([
             ('确定', self._ok, PRIMARY),
@@ -89,22 +94,40 @@ class AttachPicker(Dialog):
 
     # ---------- 添加新文件 ----------
     def _add_files(self):
-        from tkinter import filedialog
+        from tkinter import filedialog, messagebox
+        if self.only == 'note':
+            return
         files = filedialog.askopenfilenames(
             parent=self.win, title='选择要添加的附件')
         if not files:
             return
         new_keys = []
+        existing = None
         for f in files:
-            k = self.kb.add_attachment(None, f)
+            name = os.path.basename(f)
+            # 新文件在保存前保持草稿；同名文件视为同一附件，只选中其已有记录。
+            existing = next((k for k, a in self.kb.assets.items()
+                             if k[0] == 'attach' and
+                             (a.get('path') == name or a.get('name') == name)), None)
+            if existing is not None:
+                self.chosen.add(existing)
+                continue
+            try:
+                k = self.kb.add_attachment(None, f)
+            except OSError as exc:
+                messagebox.showwarning('无法添加附件', str(exc), parent=self.win)
+                k = None
             if k:
                 new_keys.append(k)
-        if new_keys:
-            self.kb.reload()
-            # 新加的默认勾上
-            for k in new_keys:
+                self._added_keys.append(k)
                 self.chosen.add(k)
+        self._visible.update(new_keys)
+        if new_keys or existing is not None:
             self._render()
+        else:
+            messagebox.showinfo('没有可添加的附件',
+                                '所选文件无法作为附件添加。',
+                                parent=self.win)
 
     # ---------- 渲染列表 ----------
     def _render(self):
@@ -146,6 +169,15 @@ class AttachPicker(Dialog):
         is_note = (self.only == 'note')
         # 记下来，勾选时只改外观、不重建列表
         self._items = items
+        self._visible = {a['key'] for a in items}
+        for key in set(self.chosen) - self._visible:
+            if key[0] != 'attach':
+                continue
+            name = self.kb.assets.get(key, {}).get('name') or ''
+            if name and name not in self.kb._mounted_names():
+                self._added_keys = [k for k in self._added_keys if k != key]
+                self.chosen.discard(key)
+                self.kb.delete_attachment(key[1])
         self._rows = {}
         for a in items:
             k = a['key']
@@ -171,10 +203,10 @@ class AttachPicker(Dialog):
                      font=(FONT, F10), anchor='w').pack(
                 side='left', fill='x', expand=True)
 
-            # 已经关联了谁
+            # 已经挂载到哪些笔记
             owners = a.get('owners') or []
             if owners:
-                tk.Label(row, text='· ' + '、'.join(owners[:2]),
+                tk.Label(row, text='· 已挂在：' + '、'.join(owners[:2]),
                          bg=bg, fg=th.muted,
                          font=(FONT, F9)).pack(side='left', padx=(6, 0))
 
@@ -223,7 +255,7 @@ class AttachPicker(Dialog):
         if self._finished:
             return
         self._finished = True
-        keys = list(self.chosen)
+        keys = [k for k in self.chosen if k in self.kb.assets]
         self.close()
         if self.on_done:
             self.on_done(keys)
@@ -232,6 +264,16 @@ class AttachPicker(Dialog):
         """关闭时通知父窗口（恢复模态之类）。"""
         if not getattr(self, '_finished', False):
             self._finished = True
+            # 取消选择时回收本次新增、还没挂到任何笔记上的草稿附件。
+            for k in reversed(self._added_keys):
+                a = self.kb.assets.get(k, {})
+                name = a.get('name') or ''
+                if not name or name in self.kb._mounted_names():
+                    continue
+                self.kb.delete_attachment(k[1])
+            if self._added_keys:
+                self.kb.reload()
+                self._added_keys.clear()
             try:
                 super().close()
             except Exception:

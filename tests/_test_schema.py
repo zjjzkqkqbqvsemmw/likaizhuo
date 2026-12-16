@@ -56,7 +56,7 @@ check('有 b_mode 列', 'b_mode' in cols, True)
 
 ver = kb._meta_con().execute(
     "SELECT v FROM kb_meta.kb_meta WHERE k='schema_version'").fetchone()[0]
-check('结构版本是 9', ver, '9')
+check('结构版本是 11', ver, str(kb_core.KB.SCHEMA_VERSION))
 kb.close()
 
 # ---------- 模拟老库（版本 1，没有关联表）----------
@@ -82,7 +82,7 @@ except Exception:
 check('升级后有了关联表', has_links2, True)
 ver = kb2._meta_con().execute(
     "SELECT v FROM kb_meta.kb_meta WHERE k='schema_version'").fetchone()[0]
-check('版本升到 9', ver, '9')
+check('版本升到当前', ver, str(kb_core.KB.SCHEMA_VERSION))
 print('  升级后素材数:', len(kb2.assets))
 check('数据没丢', len(kb2.assets) > 0, True)
 

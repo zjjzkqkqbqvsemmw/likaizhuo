@@ -1,6 +1,7 @@
 ﻿# -*- coding: utf-8 -*-
 """测试各页面的分类栏：都能筛选"""
 import os
+import shutil
 import sys
 
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
@@ -24,7 +25,15 @@ def check(label, got, want):
 
 
 root = kb_gui.create_root()
-app = kb_gui.App(root)
+_fixture = os.path.join(HERE, '_kb_tmp', 'fixture_data')
+shutil.rmtree(_fixture, ignore_errors=True)
+os.makedirs(_fixture, exist_ok=True)
+app = kb_gui.App(root, _fixture)
+import kb_seed as _seed_mod
+_seed_mod.bootstrap(app.kb)
+app.kb.reload()
+app.s.switch_mode(app.kb.mode_list()[0]['id'])
+app.refresh()
 root.update()
 
 PAGES = ['item', 'note', 'schedule', 'experience', 'run']

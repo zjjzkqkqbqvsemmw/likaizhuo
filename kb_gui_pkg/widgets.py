@@ -196,20 +196,34 @@ class Chip(tk.Canvas):
         # 用来做「同一批标签只更新状态、不重建」的比对
         self.name = text
 
-    def set_state(self, state):
-        """只改状态并重画，不重建控件（比重新创建快很多）。"""
-        if getattr(self, 'state', None) == state:
-            return
-        self.state = state
-        tip = self.STATE_INFO.get(state, self.STATE_INFO[0])
-        self._tip_text = '%s：%s\n再点一下 → %s' % (self.name, tip[0],
-                                                    tip[2])
-        if self.tooltip is not None:
-            self.tooltip.update_text(self._tip_text)
-        try:
-            self._draw()
-        except Exception:
-            pass
+    def set_state(self, state, badge=None):
+        """只改状态/角标并重画，不重建控件（比重新创建快很多）。"""
+        changed = False
+        if getattr(self, 'state', None) != state:
+            self.state = state
+            tip = self.STATE_INFO.get(state, self.STATE_INFO[0])
+            self._tip_text = '%s：%s\n再点一下 → %s' % (self.name, tip[0],
+                                                        tip[2])
+            if self.tooltip is not None:
+                self.tooltip.update_text(self._tip_text)
+            changed = True
+        if badge is not None:
+            full = self.name + (' ' + badge if badge else '')
+            if full != self.text:
+                self.text = full
+                import tkinter.font as tkfont
+                f = tkfont.Font(root=self, family=FONT, size=self.fs,
+                                weight='bold' if state else 'normal')
+                w = f.measure(self.text) + self.px * 2
+                h = f.metrics('linespace') + self.py * 2
+                self._cw, self._ch = w, h
+                self.configure(width=w, height=h)
+                changed = True
+        if changed:
+            try:
+                self._draw()
+            except Exception:
+                pass
 
     def set_tip(self, text):
         """更新悬停提示。"""
@@ -323,6 +337,43 @@ class HScroll(tk.Frame):
         self._sync()
         self.bind_wheel_to_children()
         return self
+
+
+def install_wheel_router(root):
+    """全局竖向滚轮路由：鼠标在滚动区任意子控件上都能滚动该区域。
+
+    需要滚动的内容框上设 ``_wheel_canvas = canvas``；子控件不用逐个绑。
+    自带滚轮处理的部件（如 HScroll/Text）会先返回 'break'，不会被抢。
+    """
+    if getattr(root, '_kb_wheel_router_installed', False):
+        return
+    root._kb_wheel_router_installed = True
+
+    def _handler(e):
+        try:
+            w = root.winfo_containing(e.x_root, e.y_root)
+        except Exception:
+            w = None
+        while w is not None:
+            cv = getattr(w, '_wheel_canvas', None)
+            if cv is not None:
+                try:
+                    if not cv.winfo_exists():
+                        return None
+                    delta = e.delta
+                    if abs(delta) >= 120:
+                        steps = int(round(-delta / 120.0))
+                    else:
+                        steps = -1 if delta > 0 else 1
+                    if steps:
+                        cv.yview_scroll(steps, 'units')
+                    return 'break'
+                except Exception:
+                    return None
+            w = getattr(w, 'master', None)
+        return None
+
+    root.bind_all('<MouseWheel>', _handler, add='+')
 
 
 class Dialog:

@@ -60,9 +60,8 @@ class LinkPicker(Dialog):
             scrollregion=self.canvas.bbox('all')))
         self.canvas.bind('<Configure>', lambda e: self.canvas.itemconfigure(
             win, width=e.width))
-        for w in (self.canvas, self.area):
-            w.bind('<MouseWheel>', lambda e: self.canvas.yview_scroll(
-                int(-e.delta / 120), 'units'))
+        self.canvas._wheel_canvas = self.canvas
+        self.area._wheel_canvas = self.canvas
 
         self.add_buttons([
             ('确定', self.confirm, PRIMARY),

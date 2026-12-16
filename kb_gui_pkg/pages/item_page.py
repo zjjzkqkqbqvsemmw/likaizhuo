@@ -39,15 +39,7 @@ class ItemPage(Page):
                  fg=th.muted, width=8, anchor='e').pack(side='left',
                                                        padx=(0, S12))
 
-        # 「只看无关联」开关
-        self.alone_only = tk.BooleanVar(value=False)
-        self.alone_btn = tk.Checkbutton(
-            hdr, text='只看无关联', variable=self.alone_only,
-            command=self._on_alone_toggle, bg=th.soft, fg=th.muted,
-            font=(FONT, F9), activebackground=th.soft,
-            selectcolor='#ffffff', bd=0, cursor='hand2')
-        self.alone_btn.pack(side='left', padx=(0, S12))
-
+        # 不再提供「只看无关联」开关；始终展示筛选后的完整分页结果。
         # 列表区（不滚动，只用分页）
         self.rows_frame = tk.Frame(wrap, bg=th.bg)
         self.rows_frame.pack(fill='both', expand=True)
@@ -106,10 +98,6 @@ class ItemPage(Page):
                   font=(FONT, 9), cursor='hand2' if nxt_on else 'arrow',
                   command=(lambda: self.app.on_page(1)) if nxt_on
                   else lambda: None).pack(side='right')
-        tk.Label(self.pager, text='共 %d 条' % total, bg=th.bg,
-                 fg=th.muted, font=(FONT, 9)).pack(side='right',
-                                                   padx=(0, 12))
-
     def _page_btn(self, parent, p, cur):
         th = self.theme
         on = (p == cur)
@@ -146,86 +134,82 @@ class ItemPage(Page):
 
     def refresh(self, view=None):
         # 词条页只显示词条类型（不受侧边栏勾选/传入 view 影响）
-        from kb_view import build_view
-        view = build_view(self.kb, self.app.s.mode_id,
-                          self.app.s.states, self.app.s.page_no,
-                          self.app.s.dyn_shown, self.app.s.dyn_folded,
-                          tables=[T_ITEM], query=self.app.s.query,
-                          per_page=self._per_page())
+        view = self.app.s.view(per_page=self._per_page(), tables=[T_ITEM])
         self.cat_bar.render(view)
         self._render_hdr(view)
         self._render_rows(view)
         self._render_pager(view)
 
-    def _on_alone_toggle(self):
-        self.refresh()
-
     def _render_hdr(self, v):
-        """表头显示结果条数。"""
-        R = v['result']
-        n = R['total']
-        all_keys = R.get('all_keys') or []
-        n_alone = len([k for k in all_keys if not self.kb.rel.get(k)])
-        if self.alone_only.get():
-            self.hdr_lbl.configure(text='只看无关联  ·  全库 %d 条' % n_alone)
-        else:
-            self.hdr_lbl.configure(text='结果  %d 条' % n)
+        """表头显示当前筛选结果的总条数。"""
+        self.hdr_lbl.configure(text='结果  %d 条' % v['result']['total'])
 
     def _render_rows(self, v):
         th = self.theme
-        clear(self.rows_frame)
+        self._ensure_rows_scaffold()
         R = v['result']
         if not R['rows']:
-            self.empty_state(self.rows_frame, '没有符合条件的素材',
-                             '换个标签，或点「清空」看全部')
+            for w in self._row_widgets.values():
+                w['line'].destroy()
+            self._row_widgets.clear()
+            self._grp_linked.pack_forget()
+            self._grp_alone.pack_forget()
+            self._empty_box.pack(fill='x', pady=60)
             return
+        self._empty_box.pack_forget()
 
-        # 用完整结果统计「无关联」有多少
-        all_keys = R.get('all_keys') or [r['key'] for r in R['rows']]
-        alone_keys = [k for k in all_keys if not self.kb.rel.get(k)]
-
-        # 「只看无关联」开关：在全库里筛，不受分页限制
-        if getattr(self, 'alone_only', None) and self.alone_only.get():
-            weight_of = {r['key']: r.get('weight', 0) for r in R['rows']}
-            rows = []
-            for k in all_keys:
-                if self.kb.rel.get(k):
-                    continue
-                a = self.kb.assets.get(k)
-                if not a:
-                    continue
-                rows.append({'key': k, 'name': a['name'],
-                             'type_label': a['type_label'],
-                             'weight': weight_of.get(k, 0)})
-            if not rows:
-                self.empty_state(self.rows_frame, '没有无关联的素材',
-                                 '所有素材都分配了关联')
-                self._update_scroll()
-                return
-            self._group_head('无关联  %d 条' % len(rows))
-            for i, r in enumerate(rows):
-                self._row(i + 1, i % 2 == 0, r)
-            self._update_scroll()
-            return
-
-        # 普通模式：本页按「有关联 / 无关联」分组
+        # 本页按「有关联 / 无关联」分组，不再提供只看无关联筛选项。
         linked, alone = [], []
         for r in R['rows']:
             (linked if self.kb.rel.get(r['key']) else alone).append(r)
 
+        # 按 key 复用行控件：只销毁不在本页的行，新增的才建。
+        wanted = {r['key'] for r in R['rows']}
+        for k in list(self._row_widgets):
+            if k not in wanted:
+                try:
+                    self._row_widgets.pop(k)['line'].destroy()
+                except Exception:
+                    pass
+        for r in R['rows']:
+            if r['key'] not in self._row_widgets:
+                self._row_widgets[r['key']] = self._build_row(r['key'])
+
+        # 只重排（pack_forget + pack），不重建。
+        self._grp_linked.pack_forget()
+        self._grp_alone.pack_forget()
+        for w in self._row_widgets.values():
+            w['line'].pack_forget()
+
+        def paint(r, idx):
+            w = self._row_widgets[r['key']]
+            bg = th.odd if idx % 2 == 0 else th.bg
+            w['line'].configure(bg=bg)
+            w['num'].configure(text=str(idx), bg=bg)
+            w['left'].configure(bg=bg)
+            w['name'].configure(text=r['name'], bg=bg)
+            w['weight'].configure(text=('%+d' % r['weight'])
+                                  if r['weight'] else '0',
+                                  bg=bg,
+                                  fg=th.muted if r['weight'] >= 0 else th.danger)
+            w['badge'].configure(text=r['type_label'])
+            w['line'].pack(fill='x')
+
         idx = 0
         if linked:
             if alone:
-                self._group_head('有关联  %d 条' % len(linked))
+                self._grp_linked.configure(text='有关联  %d 条' % len(linked))
+                self._grp_linked.pack(fill='x', padx=S12, pady=(8, 2))
             for r in linked:
                 idx += 1
-                self._row(idx, idx % 2 == 0, r)
+                paint(r, idx)
 
         if alone:
-            self._group_head('无关联  %d 条' % len(alone))
+            self._grp_alone.configure(text='无关联  %d 条' % len(alone))
+            self._grp_alone.pack(fill='x', padx=S12, pady=(8, 2))
             for r in alone:
                 idx += 1
-                self._row(idx, idx % 2 == 0, r)
+                paint(r, idx)
 
         self._update_scroll()
 
@@ -233,44 +217,51 @@ class ItemPage(Page):
         """不滚动了，留个空方法兼容旧调用。"""
         pass
 
-    def _group_head(self, text):
+    def _ensure_rows_scaffold(self):
+        if hasattr(self, '_row_widgets'):
+            return
         th = self.theme
-        row = tk.Frame(self.rows_frame, bg=th.bg)
-        row.pack(fill='x', pady=(8, 2))
-        tk.Label(row, text=text, bg=th.bg, fg=th.muted,
-                 font=(FONT, F9, 'bold'), anchor='w').pack(
-            side='left', padx=S12)
+        self._row_widgets = {}
+        self._grp_linked = tk.Label(self.rows_frame, text='', bg=th.bg,
+                                    fg=th.muted, font=(FONT, F9, 'bold'),
+                                    anchor='w')
+        self._grp_alone = tk.Label(self.rows_frame, text='', bg=th.bg,
+                                   fg=th.muted, font=(FONT, F9, 'bold'),
+                                   anchor='w')
+        self._empty_box = self.empty_state(
+            self.rows_frame, '没有符合条件的素材',
+            '换个标签，或点「清空」看全部')
+        self._empty_box.pack_forget()
 
-    def _row(self, idx, zebra, r):
+    def _build_row(self, key):
+        """建一行控件；以后数据变了只改这些控件的字/颜色。"""
         th = self.theme
-        bg = th.odd if zebra else th.bg
-        line = tk.Frame(self.rows_frame, bg=bg, height=36)
-        line.pack(fill='x')
+        line = tk.Frame(self.rows_frame, bg=th.bg, height=36)
         line.pack_propagate(False)
-        tk.Label(line, text=str(idx), bg=bg, fg='#b6becc', font=(FONT, F9),
-                 width=4, anchor='e').pack(side='left', padx=(14, 12))
-        left = tk.Frame(line, bg=bg)
+        num = tk.Label(line, text='', bg=th.bg, fg='#b6becc',
+                       font=(FONT, F9), width=4, anchor='e')
+        num.pack(side='left', padx=(14, 12))
+        left = tk.Frame(line, bg=th.bg)
         left.pack(side='left', fill='x', expand=True)
-        tk.Label(left, text=r['name'], bg=bg, fg=th.fg, font=(FONT, F10),
-                 anchor='w').pack(side='left')
-        badge(left, r['type_label'], r['key'][0], th).pack(side='left',
-                                                           padx=(10, 0))
-        w = r['weight']
-        tk.Label(line, text=('%+d' % w) if w else '0', bg=bg,
-                 fg=th.muted if w >= 0 else th.danger,
-                 font=(FONT, F10), width=6, anchor='e').pack(
-            side='right', padx=(0, 14))
+        name = tk.Label(left, text='', bg=th.bg, fg=th.fg,
+                        font=(FONT, F10), anchor='w')
+        name.pack(side='left')
+        bd = badge(left, '', key[0], th)
+        bd.pack(side='left', padx=(10, 0))
+        weight = tk.Label(line, text='', bg=th.bg, fg=th.muted,
+                          font=(FONT, F10), width=6, anchor='e')
+        weight.pack(side='right', padx=(0, 14))
 
         # 双击行 → 详情窗口；单击不做事（本来也没有行内展开）
-        key = r['key']
-        for child in (line, left) + tuple(left.winfo_children()) + tuple(
-                line.winfo_children()):
+        for child in (line, left, name, num, bd, weight):
             child.bind('<Double-Button-1>',
                        lambda e, k=key: self.app.open_detail(k))
             try:
                 child.configure(cursor='hand2')
             except tk.TclError:
                 pass
+        return {'line': line, 'num': num, 'left': left, 'name': name,
+                'badge': bd, 'weight': weight}
 
     # ---------- 交互 ----------
     def on_clear(self):

@@ -20,8 +20,9 @@ from .theme import (tb, FONT, PRIMARY, OUTLINE, LINK,
                     TYPE_ICON, HOME_ICON, TYPE_SOFT,
                     ALL_TABLES, TABLE_LABEL, F9, F10, F11, F14,
                     T_ITEM, T_NOTE, T_SCHEDULE, T_EXPERIENCE, T_RUN,
+                    T_ATTACH,
                     Theme, label, badge, clear, make_row)
-from .widgets import add_edit_menu
+from .widgets import add_edit_menu, install_wheel_router
 from .dialogs.edit_forms import open_edit_dialog
 from .dialogs.top_editor import TopEditorDialog
 from .dialogs.relations import RelationDialog
@@ -57,16 +58,12 @@ class App:
         self.details = {}
         self.current_page = 'home'
         self.pages = {}
+        self._refresh_after = None
+        install_wheel_router(root)
 
-        # 空库时写入演示数据（首次运行）
+        # 空库时不再自动写入演示数据
+        # 首页会显示「生成演示数据」按钮，用户点了才写入
         self._startup_errors = []
-        try:
-            import kb_seed
-            kb_seed.bootstrap(self.kb)
-        except Exception as e:
-            import traceback
-            traceback.print_exc()
-            self._startup_errors.append('初始化演示数据失败：%s' % e)
 
         self.s = Session(self.kb)
 
@@ -245,6 +242,9 @@ class App:
         tb.Button(row1, text='导入', bootstyle=OUTLINE,
                   command=self.open_import, cursor='hand2').pack(
             side='right', padx=(0, 6))
+        tb.Button(row1, text='⟳ 重新加载', bootstyle=OUTLINE,
+                  command=self.reload_all, cursor='hand2').pack(
+            side='right', padx=(0, 6))
 
         # 设置菜单（数据管理 / 关于）
         self.file_btn = tb.Menubutton(row1, text='设置  ▾',
@@ -381,15 +381,17 @@ class App:
 
     def _attach_count(self):
         """附件总数。"""
-        try:
-            return self.kb.con.execute(
-                'SELECT COUNT(*) FROM kb_attachment').fetchone()[0]
-        except Exception:
-            return 0
+        return len(self.kb.by_table.get(T_ATTACH, []))
 
     # ================= 刷新 =================
     def refresh(self):
         """刷新顶栏 + 当前页。"""
+        if self._refresh_after is not None:
+            try:
+                self.root.after_cancel(self._refresh_after)
+            except Exception:
+                pass
+            self._refresh_after = None
         self._render_mode()
         self._render_nav()
         page = self.pages.get(self.current_page)
@@ -401,6 +403,19 @@ class App:
         except Exception:
             view = None
         page.refresh(view)
+
+    def schedule_refresh(self, delay=80):
+        """把连续操作合并成最后一次刷新（防抖）。"""
+        if self._refresh_after is not None:
+            try:
+                self.root.after_cancel(self._refresh_after)
+            except Exception:
+                pass
+        self._refresh_after = self.root.after(delay, self._run_scheduled_refresh)
+
+    def _run_scheduled_refresh(self):
+        self._refresh_after = None
+        self.refresh()
 
     def _render_mode(self):
         modes = self.kb.mode_list()
@@ -437,7 +452,7 @@ class App:
     # ================= 搜索 =================
     def on_search(self):
         self.s.set_query(self.search_var.get())
-        self.refresh()
+        self.schedule_refresh(120)
 
     def clear_search(self):
         self.search_var.set('')
@@ -693,6 +708,42 @@ class App:
         for page in self.pages.values():
             page.kb = self.kb
         self.refresh()
+
+    def reload_all(self):
+        """重新从磁盘读数据并刷新界面（外部改了数据时用）。"""
+        try:
+            self.kb.reload()
+        except Exception:
+            pass
+        # 清掉筛选缓存，避免旧结果
+        self._filter_cache = {}
+        try:
+            self._render_mode()
+            self._render_nav()
+        except Exception:
+            pass
+        for page in self.pages.values():
+            try:
+                page.kb = self.kb
+            except Exception:
+                pass
+        # 让当前页重新渲染（强制）
+        page = self.pages.get(self.current_page)
+        if page is not None:
+            try:
+                # 清掉签名，强制重建列表
+                if hasattr(page, '_last_sig'):
+                    page._last_sig = {}
+                if hasattr(page, '_sig_cache'):
+                    page._sig_cache = {}
+                view = None
+                try:
+                    view = self.s.view()
+                except Exception:
+                    pass
+                page.refresh(view)
+            except Exception:
+                pass
 
     def after_save(self, silent=False):
         self.kb.reload()

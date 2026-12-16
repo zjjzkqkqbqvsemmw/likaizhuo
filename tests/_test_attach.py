@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """测试附件功能"""
 import os
 import shutil
@@ -32,7 +32,7 @@ db = os.path.join(tmp, 'kb.db')
 kb = kb_core.KB(db)
 
 print('=== Schema ===')
-check('版本 9', kb_core.KB.SCHEMA_VERSION, 9)
+check('版本 11', kb_core.KB.SCHEMA_VERSION, 11)
 tables = [r[0] for r in kb.con.execute(
     "SELECT name FROM sqlite_master WHERE type='table'")]
 check('有 kb_attachment 表', True, True)
@@ -58,26 +58,30 @@ if atts:
     check('文件已拷贝', os.path.isfile(a0['full']), True)
     check('大小记录', a0['size'] > 0, True)
 
-print('\n=== 再挂一个（重名）===')
+print('\n=== 再挂同一个文件：拒绝重复 ===')
 att2 = kb.add_attachment(note, src)
 atts = kb.attachments(note)
-check('现在共 2 个', len(atts), 2)
-if len(atts) == 2:
-    check('存储路径不同', atts[0]['full'] != atts[1]['full'], True)
-
-print('\n=== 删除附件 ===')
-kb.delete_attachment(atts[0]['id'])
-kb.reload()
-check('剩 1 个', len(kb.attachments(note)), 1)
-check('文件也删了', os.path.isfile(atts[0]['full']), False)
+check('重复挂载返回 None', att2, None)
+check('仍只有 1 个', len(atts), 1)
+check('附件库不新增', len(kb.by_table['attach']), 1)
 
 print('\n=== 删素材不连带删附件 ===')
-left = kb.attachments(note)
+# 先在附件库保留一个附件，笔记删除后它仍应从挂载关系断掉、但素材保留。
+note2 = kb.add_item('第二篇笔记', 'note', '正文')
+a2 = kb.add_attachment(note2, src)
 kb.delete_item(note)
 kb.reload()
 check('素材删了', note not in kb.assets, True)
-kept = [k for k in kb.by_table['attach'] if k in kb.assets]
-check('附件还在', len(kept) >= 1, True)
+check('附件还在', a2 in kb.assets, True)
+check('笔记挂载还在', a2 in [a['key'] for a in kb.attachments(note2)], True)
+
+print('\n=== 删除附件 ===')
+a2_att = kb.attachments(note2)[0]
+kb.delete_attachment(a2_att['id'])
+kb.reload()
+check('挂载已清', len(kb.attachments(note2)), 0)
+check('文件已删', os.path.isfile(a2_att['full']), False)
+check('附件库已清', ('attach', a2_att['id']) not in kb.assets, True)
 
 kb.close()
 shutil.rmtree(tmp, ignore_errors=True)

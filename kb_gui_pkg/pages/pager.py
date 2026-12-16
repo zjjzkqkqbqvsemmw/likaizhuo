@@ -31,6 +31,9 @@ class Pager(tk.Frame):
             self.ITEM_H = item_h
         bg = self.theme.bg
         super().__init__(parent, bg=bg)
+        self._keys = []
+        self._compact = None
+        self.bind('<Configure>', self._on_configure)
 
     @property
     def page_no(self):
@@ -107,17 +110,52 @@ class Pager(tk.Frame):
             self.on_change()
 
     def render(self, keys):
+        self._keys = list(keys)
+        self._draw()
+
+    def _on_configure(self, e):
+        compact = e.width < self.NARROW_W
+        if compact != self._compact:
+            self._compact = compact
+            self.after_idle(self._draw)
+
+    def _draw(self):
         th = self.theme
         for w in self.winfo_children():
             w.destroy()
-        total = len(keys)
+        total = len(self._keys)
         pages = self.pages_of(total)
         if pages <= 1:
             self.pack_forget()
             return
-        self.pack(fill='x', pady=(6, 0))
+        self.pack(side='bottom', fill='x', pady=(6, 0))
 
         cur = min(max(1, self.page_no), pages)
+        width = self.winfo_width()
+        if width <= 1:
+            width = self.master.winfo_width() if self.master is not None else 0
+        compact = width < self.NARROW_W
+        self._compact = compact
+
+        if compact:
+            # 窄栏：只留 上页 / 当前页·总页数 / 下页，保证不把按钮挤出边界。
+            prev_on = cur > 1
+            tk.Button(self, text='‹', relief='flat', bd=0, bg=th.bg,
+                      fg=th.accent if prev_on else '#c3c9d4',
+                      font=(FONT, 11), padx=4,
+                      cursor='hand2' if prev_on else 'arrow',
+                      command=(lambda: self.go(cur - 1)) if prev_on
+                      else lambda: None).pack(side='left')
+            nxt_on = cur < pages
+            tk.Button(self, text='›', relief='flat', bd=0, bg=th.bg,
+                      fg=th.accent if nxt_on else '#c3c9d4',
+                      font=(FONT, 11), padx=4,
+                      cursor='hand2' if nxt_on else 'arrow',
+                      command=(lambda: self.go(cur + 1)) if nxt_on
+                      else lambda: None).pack(side='right')
+            tk.Label(self, text='%d / %d' % (cur, pages), bg=th.bg,
+                     fg=th.fg, font=(FONT, 9)).pack(side='left', expand=True)
+            return
 
         # 上一页
         prev_on = cur > 1
@@ -134,9 +172,6 @@ class Pager(tk.Frame):
                   cursor='hand2' if nxt_on else 'arrow',
                   command=(lambda: self.go(cur + 1)) if nxt_on
                   else lambda: None).pack(side='right')
-        tk.Label(self, text='共 %d 条' % total, bg=th.bg, fg=th.muted,
-                 font=(FONT, 9)).pack(side='right', padx=(0, 12))
-
         # 页码
         mid = tk.Frame(self, bg=th.bg)
         mid.pack(side='left', expand=True)
@@ -154,6 +189,8 @@ class Pager(tk.Frame):
                 tk.Label(mid, text='…', bg=th.bg, fg=th.muted,
                          font=(FONT, 9)).pack(side='left', padx=2)
             self._num(mid, pages, cur)
+
+    NARROW_W = 340
 
     def _num(self, parent, p, cur):
         th = self.theme

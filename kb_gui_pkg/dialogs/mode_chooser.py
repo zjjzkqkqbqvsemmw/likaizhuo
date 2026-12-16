@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """启动时的模式选择（两步，原地刷新）
 
 第一步：列出全部模式
@@ -202,6 +202,9 @@ class ModeChooser(Dialog):
 
         canvas.bind('<MouseWheel>', wheel)
         area.bind('<MouseWheel>', wheel)
+        # 卡片等子控件上滚轮也能滚（全局滚轮路由）。
+        canvas._wheel_canvas = canvas
+        area._wheel_canvas = canvas
         return area, canvas
 
     # ---------- 卡片 ----------

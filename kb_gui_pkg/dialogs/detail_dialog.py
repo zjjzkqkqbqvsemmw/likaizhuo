@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """素材详情窗口（只读）
 
 双击日程时打开，显示全部字段；底部有「编辑」按钮进真正的编辑表单。
@@ -11,10 +11,21 @@ import kb_repeat
 
 
 class DetailDialog(Dialog):
+    def _open_file(self, full):
+        import os
+        import traceback
+        try:
+            if os.path.isfile(full):
+                os.startfile(full)
+        except Exception:
+            traceback.print_exc()
+
     def __init__(self, parent, app, key):
         self.app = app
         self.kb = app.kb
         self.key = key
+        if key in self.kb.rel:
+            self.kb.rel = {k: set(v) for k, v in self.kb.rel.items()}
         a = self.kb.assets.get(key, {})
         super().__init__(parent, app.theme,
                          '详情 · %s' % a.get('name', ''), size='620x640',
@@ -83,8 +94,39 @@ class DetailDialog(Dialog):
                           lambda e, kk=r['key']: self._open(kk))
                 used += w
 
-        self.add_buttons([('编辑', self.do_edit, PRIMARY),
-                          ('关闭', self.close, OUTLINE)])
+        self._bar = self.add_buttons([('编辑', self.do_edit, PRIMARY),
+                                      ('关闭', self.close, OUTLINE)])
+
+        # 附件多一个「打开文件」
+        if a.get('type_label') == '附件' or a.get('path'):
+            self._add_open_button(a)
+
+    def _add_open_button(self, a):
+        """在按钮行加「打开文件」。"""
+        try:
+            full = a.get('full') or ''
+            if not full:
+                import os
+                p = a.get('path') or ''
+                if p:
+                    full = os.path.join(self.kb.attachments_dir(), p)
+            if not full:
+                return
+            # 仍用主题按钮；普通 tk 按钮不接受 bootstyle。
+            tb.Button(self._bar, text='打开文件', bootstyle=OUTLINE,
+                      command=lambda: self._open_file(full),
+                      cursor='hand2').pack(side='left')
+        except Exception:
+            pass
+
+    def _open_file(self, full):
+        import os
+        import subprocess
+        try:
+            if os.path.exists(full):
+                os.startfile(full)
+        except Exception:
+            pass
 
     def _open(self, key):
         self.close()
@@ -94,7 +136,7 @@ class DetailDialog(Dialog):
         """渲染正文：[[引用]] 变可点，其他保持原样（按行显示）。"""
         import re
         th = self.theme
-        pattern = re.compile(r'(\[\[[^\]]+\]\])')
+        pattern = re.compile(r'(\[\[\s+[^\[\]]+?\s+\]\])')
 
         for line in (text or '').split('\n'):
             if not line.strip():
@@ -128,30 +170,42 @@ class DetailDialog(Dialog):
 
     def _find_note(self, name):
         """按名字找一条笔记。"""
-        from kb_core import T_NOTE
-        for k in self.kb.by_table.get(T_NOTE, []):
-            if self.kb.assets.get(k, {}).get('name') == name:
+        for k, a in self.kb.assets.items():
+            if a.get("name") == name:
                 return k
         return None
 
     def _open_note(self, key):
-        """点引用 → 开笔记窗口。"""
-        self.app.open_note_window(key)
+        """点引用 → 开详情窗口（任意类型）。"""
+        self.close()
+        DetailDialog(self.app.root, self.app, key)
 
     def _fields(self, a):
         out = []
-        if a.get('time'):
+        if a.get('type_label') == '附件':
+            meta = '；'.join(x for x in (a['time'], a.get('end_time')) if x)
+            if meta:
+                out.append(('时间' if a.get('time') else '修改时间', meta))
+            if a.get('initial'):
+                out.append(('首字母', a['initial']))
+        elif a.get('time'):
             out.append(('时间', a['time']))
+        if a.get('type_label') != '附件' and a.get('end_time'):
+            out.append(('结束时间', a['end_time']))
         if a.get('repeat'):
             out.append(('重复', kb_repeat.describe(a['repeat'])))
         if a.get('repeat_until'):
             out.append(('重复到', a['repeat_until']))
         if a.get('done'):
             out.append(('状态', '已完成'))
+        if a.get('result'):
+            out.append(('运行结果', str(a['result'])[:500]))
+        if a.get('path'):
+            out.append(('文件', a['path']))
+        if a.get('size'):
+            out.append(('大小', '%d B' % a['size']))
         if a.get('updated_at'):
             out.append(('最后修改', a['updated_at']))
-        if a.get('lastUsedAt'):
-            out.append(('上次使用', a['lastUsedAt']))
         content = (a.get('content') or '').strip()
         out.append(('正文', content if content else '（空）'))
         return out

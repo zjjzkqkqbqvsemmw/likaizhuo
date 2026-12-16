@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """测试五种专属表单 + 关联行 + 词条选择器"""
 import os
 import shutil
@@ -9,6 +9,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 
 import kb_core
+import kb_seed
 import kb_gui_pkg as kb_gui
 from kb_gui_pkg.dialogs import open_edit_dialog, LinkPicker
 from kb_gui_pkg.dialogs.edit_forms import (EditItem, EditNote, EditSchedule,
@@ -32,7 +33,8 @@ tmp = os.path.join(HERE, '_kb_tmp', 'form_test')
 shutil.rmtree(tmp, ignore_errors=True)
 os.makedirs(tmp, exist_ok=True)
 db = os.path.join(tmp, 'kb.db')
-shutil.copyfile(kb_core.DB_PATH, db)
+# 用种子数据，不依赖 data/kb.db
+kb_seed.bootstrap(kb_core.KB(db))
 
 root = kb_gui.create_root()
 app = kb_gui.App(root, db)

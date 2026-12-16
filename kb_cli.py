@@ -143,15 +143,37 @@ def main(argv):
             if t not in kb_core.TABLES:
                 print('不认识的类型：%s' % argv[0])
                 return 1
-            name = argv[1] if len(argv) > 1 else ''
-            content = argv[2] if len(argv) > 2 else ''
+            rest = argv[1:]
+            link_to = []
+            vals = []
+            i = 0
+            while i < len(rest):
+                if rest[i] == '--link-to' and i + 1 < len(rest):
+                    lk = parse_key(rest[i + 1])
+                    if lk:
+                        link_to.append(lk)
+                    i += 2
+                else:
+                    vals.append(rest[i])
+                    i += 1
+            name = vals[0] if len(vals) > 0 else ''
+            content = vals[1] if len(vals) > 1 else ''
             if not name:
                 print('要给个名字')
                 return 1
             if kb.name_taken(name):
                 print('名字重复：%s' % name)
                 return 1
+            if not link_to:
+                print('没有关联词条，不能录入；请用 --link-to item:N 指定关联词条')
+                return 1
+            for lk in link_to:
+                if lk[0] != 'item' or lk not in kb.assets:
+                    print('--link-to 需要已存在的词条，如 item:35')
+                    return 1
             key = kb.add_item(name, t, content)
+            for lk in link_to:
+                kb.add_relation(key, lk)
             kb.reload()
             _out({'key': '%s:%s' % key, 'name': name}, as_json)
             return 0

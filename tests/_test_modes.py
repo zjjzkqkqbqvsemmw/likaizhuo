@@ -34,6 +34,12 @@ os.makedirs(_tmp, exist_ok=True)
 
 root = kb_gui_pkg.create_root()
 app = kb_gui_pkg.App(root, _tmp)
+# 自己生成种子数据
+import kb_seed as _seed_mod
+_seed_mod.bootstrap(app.kb)
+app.kb.reload()
+app.s.switch_mode(app.kb.mode_list()[0]['id'])
+app.refresh()
 root.update()
 
 # 1. 主界面

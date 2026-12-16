@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """测试：相关模式窗口的两个区块"""
 import os
 import sys
@@ -31,8 +31,21 @@ def chips_of(w, out):
         chips_of(c, out)
 
 
+import shutil
+_tmp = os.path.join(HERE, '_kb_tmp', 'expand_sync')
+shutil.rmtree(_tmp, ignore_errors=True)
+os.makedirs(_tmp, exist_ok=True)
+
 root = kb_gui_pkg.create_root()
-app = kb_gui_pkg.App(root, ask_mode=False)
+app = kb_gui_pkg.App(root, _tmp, ask_mode=False)
+import kb_seed
+kb_seed.bootstrap(app.kb)
+app.kb.reload()
+app.s.switch_mode(app.kb.mode_list()[0]['id'])
+app.refresh()
+_modes = app.kb.mode_list()
+if len(_modes) > 1:
+    app.kb.link_modes(_modes[0]['id'], _modes[1]['id'])
 root.update()
 
 cur = app.s.mode_id

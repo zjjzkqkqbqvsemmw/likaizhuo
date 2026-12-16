@@ -12,6 +12,8 @@ import kb_core
 from kb_core import (ST_NONE, PAGE_SIZE,
                      DYN_SCAN_N, DYN_RENDER_INIT, DYN_RENDER_STEP, T_ITEM)
 
+_DEFAULT_TABLES = object()
+
 
 def build_view(kb, mode_id, states, page_no=1, dyn_shown=None, dyn_folded=False,
                scan_n=DYN_SCAN_N, tables=None, query='', per_page=None):
@@ -199,6 +201,8 @@ class Session:
         self.dyn_folded = False
         self.tables = set()          # 侧边栏勾选的素材类型；空 = 首页（全部）
         self.query = ''              # 搜索词
+        self._view_cache = {}
+        self._view_cache_version = None
 
     def set_query(self, text):
         """改搜索词：页码回 1，重算动态标签。"""
@@ -274,8 +278,29 @@ class Session:
         self.dyn_folded = not self.dyn_folded
         return self
 
-    def view(self, per_page=None):
-        return build_view(self.kb, self.mode_id, self.states, self.page_no,
-                          self.dyn_shown, self.dyn_folded,
-                          tables=self.tables or None, query=self.query,
-                          per_page=per_page)
+    def view(self, per_page=None, tables=_DEFAULT_TABLES):
+        """取视图；同一数据版本 + 同一查询条件直接复用上一次结果。
+
+        数据写入由 KB.data_version 驱动缓存失效，不再用名字/顺序签名猜。
+        tables 传明确列表时覆盖当前会话勾选（词条页固定只看 item）。
+        """
+        use_tables = (self.tables or None) if tables is _DEFAULT_TABLES else tables
+        ver = getattr(self.kb, 'data_version', None)
+        if self._view_cache_version != ver:
+            self._view_cache = {}
+            self._view_cache_version = ver
+        frozen_tables = frozenset(use_tables) if use_tables else frozenset()
+        key = (self.mode_id, tuple(sorted(self.states.items())),
+               self.page_no, self.dyn_shown, self.dyn_folded,
+               frozen_tables, self.query, per_page)
+        cached = self._view_cache.get(key)
+        if cached is not None:
+            return cached
+        val = build_view(self.kb, self.mode_id, self.states, self.page_no,
+                         self.dyn_shown, self.dyn_folded,
+                         tables=use_tables, query=self.query,
+                         per_page=per_page)
+        if len(self._view_cache) >= 16:
+            self._view_cache.clear()
+        self._view_cache[key] = val
+        return val

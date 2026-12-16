@@ -23,6 +23,7 @@ except Exception as _e:
 
 from kb_core import (ST_NONE, ST_INTER, ST_UNION, ST_EXCL,
                      T_ITEM, T_NOTE, T_SCHEDULE, T_EXPERIENCE, T_RUN,
+                     T_ATTACH,
                      TABLE_LABEL)
 
 FONT = 'Microsoft YaHei UI'
@@ -34,6 +35,7 @@ S4, S8, S12, S16, S24 = 4, 8, 12, 16, 24
 
 # ---------- 字号 ----------
 F9, F10, F11, F14, F20 = 9, 10, 11, 14, 20
+F8 = 9  # 兼容旧代码：本主题没有 8pt 字体常量，使用最小字号
 
 # 四态 → 样式名
 STATE_STYLE = {ST_NONE: LIGHT, ST_INTER: PRIMARY,
@@ -47,13 +49,15 @@ TYPE_STYLE = {T_ITEM: 'info', T_NOTE: 'warning', T_SCHEDULE: 'danger',
 
 # 类型 → 浅色底 + 深色字（徽章）
 TYPE_SOFT = {T_ITEM: '#e8efff', T_NOTE: '#fff4e0', T_SCHEDULE: '#ffeaea',
-             T_EXPERIENCE: '#e6f7ee', T_RUN: '#eef1f6'}
+             T_EXPERIENCE: '#e6f7ee', T_RUN: '#eef1f6',
+             'attach': '#fff0e6'}
 TYPE_TEXT = {T_ITEM: '#2563eb', T_NOTE: '#b45309', T_SCHEDULE: '#c92a2a',
-             T_EXPERIENCE: '#0f7b3e', T_RUN: '#4b5563'}
+             T_EXPERIENCE: '#0f7b3e', T_RUN: '#4b5563',
+             'attach': '#b45309'}
 
 # 侧边栏图标
 TYPE_ICON = {T_ITEM: '●', T_NOTE: '📝', T_SCHEDULE: '📅',
-             T_EXPERIENCE: '📖', T_RUN: '⚡'}
+             T_EXPERIENCE: '📖', T_RUN: '⚡', 'attach': '📎'}
 HOME_ICON = '🏠'
 
 

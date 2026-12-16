@@ -128,9 +128,8 @@ class TimeView(tk.Frame):
             scrollregion=canvas.bbox('all')))
         canvas.bind('<Configure>', lambda e: canvas.itemconfigure(
             win, width=e.width))
-        for w in (canvas, frame):
-            w.bind('<MouseWheel>', lambda e: canvas.yview_scroll(
-                int(-e.delta / 120), 'units'))
+        frame._wheel_canvas = canvas
+        canvas._wheel_canvas = canvas
         return canvas, frame
 
     # ================= 折叠 =================
@@ -146,6 +145,7 @@ class TimeView(tk.Frame):
             self.cal_body.pack_forget()
 
     def _on_layer_change(self):
+        self.pager.page_no = 1
         self.render()
 
     # ================= 导航 =================

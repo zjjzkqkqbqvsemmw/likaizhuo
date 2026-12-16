@@ -13,7 +13,7 @@
 """
 import tkinter as tk
 
-from ..theme import (tb, FONT, F9, F10, F11, LINK,
+from ..theme import (tb, FONT, F9, F10, F11, LINK, OUTLINE,
                      label, clear, S4, S8, S12, S16)
 from .base import Page
 from kb_core import T_ITEM, T_NOTE, T_SCHEDULE, T_EXPERIENCE, T_RUN
@@ -29,7 +29,7 @@ TYPE_TABLE = [
 
 
 class DraftCard(tk.Frame):
-    """一张卡片：类型 + 内容 + 关联 + 删除。"""
+    """一张卡片：类型 + 标签 + 内容 + 删除。"""
 
     def __init__(self, parent, page, text):
         th = page.theme
@@ -37,6 +37,8 @@ class DraftCard(tk.Frame):
                          highlightthickness=0)
         self.page = page
         self.saved_key = None
+        self.ai_name = ''          # AI 判定的名称（双击时预填）
+        self.tags = []             # AI 提取的标签
 
         # 顶行：类型 + 删除
         top = tk.Frame(self, bg='#ffffff')
@@ -57,6 +59,10 @@ class DraftCard(tk.Frame):
         del_btn.pack(side='right')
         del_btn.bind('<Button-1>', lambda e: page.remove_card(self))
 
+        # 标签行（AI 分析后才显示）
+        self.tag_bar = tk.Frame(self, bg='#ffffff')
+        self.tag_bar.pack(fill='x', padx=10, pady=(0, 4))
+
         # 内容（可直接编辑，长了内部滚动）
         self.text = tk.Text(self, height=3, bd=0, bg='#f4f6f9',
                             font=(FONT, F10), wrap='word', padx=8, pady=6,
@@ -67,9 +73,12 @@ class DraftCard(tk.Frame):
         # 按内容算高度，最多 6 行，再多内部滚动
         self.text.update_idletasks()
         try:
-            n = int(self.text.count('1.0', 'end', 'displaylines')[0])
+            n = int(self.text.count('1.0', 'end', 'displaycols')[0])
         except Exception:
-            n = text.count('\n') + 1
+            try:
+                n = int(self.text.count('1.0', 'end', 'displaylines')[0])
+            except Exception:
+                n = text.count('\n') + 1
         self.text.configure(height=max(2, min(6, n)))
         # 双击卡片的非文字区域 → 打开完整表单
         for w in (self, top):
@@ -79,12 +88,50 @@ class DraftCard(tk.Frame):
         name = self.type_var.get()
         return next(t for n, t in TYPE_TABLE if n == name)
 
+    def set_type(self, table_name):
+        """AI 判定后设置类型。"""
+        for n, t in TYPE_TABLE:
+            if t == table_name:
+                self.type_var.set(n)
+                return
+
+    def set_tags(self, tags):
+        """显示 AI 提取的标签，可点掉。"""
+        self.tags = list(tags or [])
+        if not hasattr(self, 'tag_bar'):
+            return
+        clear(self.tag_bar)
+        if not self.tags:
+            return
+        tk.Label(self.tag_bar, text='标签', bg='#ffffff', fg='#8a93a5',
+                 font=(FONT, F9)).pack(side='left', padx=(0, 4))
+        for name in self.tags:
+            chip = tk.Frame(self.tag_bar, bg='#e8efff')
+            chip.pack(side='left', padx=(0, 4))
+            tk.Label(chip, text=name, bg='#e8efff', fg='#2563eb',
+                     font=(FONT, F9)).pack(side='left', padx=(6, 2), pady=1)
+            x = tk.Label(chip, text='×', bg='#e8efff', fg='#8a93a5',
+                         font=(FONT, F9), cursor='hand2')
+            x.pack(side='left', padx=(0, 5))
+            x.bind('<Button-1>',
+                   lambda e, n=name: self._drop_tag(n))
+
+    def _drop_tag(self, name):
+        if name in self.tags:
+            self.tags.remove(name)
+        self.set_tags(self.tags)
+
     def content(self):
         return self.text.get('1.0', 'end-1c').strip()
 
     def mark_saved(self, key):
         self.saved_key = key
         self.status.configure(text='已保存', fg='#12864a')
+        self.configure(highlightbackground='#12864a')
+        try:
+            self.configure(bd=1, relief='solid')
+        except Exception:
+            pass
 
     def mark_dirty(self):
         if self.saved_key:
@@ -104,6 +151,14 @@ class SplitPage(Page):
         label(head, '分屏摘录', th, bold=True, size=F11).pack(side='left')
         label(head, '  在左边选中文字，右边自动生成卡片', th,
               size=F9).pack(side='left')
+
+        # AI 分析按钮（在右侧）
+        self.ai_btn = tb.Button(
+            head, text='✦ AI 分析', bootstyle=OUTLINE,
+            command=self._ai_analyze, cursor='hand2')
+        self.ai_btn.pack(side='right')
+        self.ai_hint = label(head, '', th, size=F9)
+        self.ai_hint.pack(side='right', padx=(0, 8))
 
         # 主体：左 50% / 右 50%
         body = tk.Frame(self, bg=th.bg)
@@ -173,6 +228,9 @@ class SplitPage(Page):
 
         self.canvas.bind('<MouseWheel>', _wheel)
         self.cards_box.bind('<MouseWheel>', _wheel)
+        # 鼠标在卡片内任意子控件上，也能滚这个区域（走全局滚轮路由）。
+        self.canvas._wheel_canvas = self.canvas
+        self.cards_box._wheel_canvas = self.canvas
 
         # 卡片分页条
         self.card_page = 1
@@ -219,6 +277,102 @@ class SplitPage(Page):
         self.card_page = max(1, (len(self.cards) + per - 1) // per)
         self._render_cards_page()
         self._update_count()
+        return card
+
+    # ---------- AI 分析 ----------
+    def _ai_analyze(self):
+        """把原文按句拆开，每句一次调用拿到类型/名称/标签。
+
+        结果只写进卡片（待确认），不自动入库。
+        """
+        import threading
+        import re
+
+        raw = self.source.get('1.0', 'end-1c').strip()
+        if not raw:
+            self._ai_status('左边没有内容', 'warn')
+            return
+
+        sents = [s.strip() for s in re.split(r'[。！？\n]+', raw)
+                 if s.strip()]
+        sents = [s for s in sents if len(s) >= 4][:20]
+        if not sents:
+            self._ai_status('没有可分句的内容', 'warn')
+            return
+
+        self._ai_status('正在分析 %d 句…' % len(sents), 'busy')
+        try:
+            self.ai_btn.configure(state='disabled')
+        except Exception:
+            pass
+
+        def work():
+            try:
+                from kb_local_ai import Ollama
+                from kb_rag_fast import FastRAG
+                ai = Ollama()
+                if not ai.alive():
+                    self._ai_done('本地模型没启动（Ollama）', 'warn')
+                    return
+                # 复用 FastRAG 的一次调用逻辑，但不写库
+                rt = FastRAG(kb=self.app.kb, ai=ai)
+                results = []
+                for s in sents:
+                    r = rt.analyze(s)
+                    results.append({'text': s, 'type': r['type'],
+                                    'name': r['name'],
+                                    'tags': r['tags']})
+                self._ai_done(results, 'ok')
+            except Exception as e:
+                self._ai_done('分析出错：%s' % e, 'warn')
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _ai_status(self, msg, kind='info'):
+        def do():
+            try:
+                color = {'busy': '#b45309', 'warn': '#c92a2a',
+                         'ok': '#12864a'}.get(kind, self.theme.muted)
+                self.ai_hint.configure(text=msg, fg=color)
+            except Exception:
+                pass
+        try:
+            self.app.root.after(0, do)
+        except Exception:
+            pass
+
+    def _ai_done(self, results, kind):
+        """回到主线程：把结果写进卡片。"""
+        def do():
+            try:
+                self.ai_btn.configure(state='normal')
+            except Exception:
+                pass
+            if kind != 'ok':
+                self._ai_status(results, 'warn')
+                return
+            # 先清空旧卡片
+            self._clear_cards()
+            n_store = 0
+            for r in results:
+                card = self.add_card(r['text'])
+                if r['type'] == 'chat':
+                    card.status.configure(text='闲聊，跳过',
+                                          fg='#8a93a5')
+                    card.configure(bg='#f7f8fa')
+                    continue
+                card.set_type(r['type'])
+                card.ai_name = r['name']
+                card.set_tags(r['tags'])
+                card.status.configure(
+                    text='AI：%s' % (r['name'] or '待定'), fg='#b45309')
+                n_store += 1
+            self._ai_status('分析完成，%d 条可入库（双击确认）' % n_store,
+                            'ok')
+        try:
+            self.app.root.after(0, do)
+        except Exception:
+            pass
 
     def remove_card(self, card):
         if card in self.cards:

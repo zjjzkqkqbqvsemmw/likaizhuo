@@ -14,6 +14,14 @@ from .base import Page
 
 class AttachPage(Page):
     title = '附件'
+    # 任何一页刷新（含挂载变化）都必须重建或过滤附件列表。
+    _always_refresh = True
+    # 按挂载变化判定签名，不能只看附件自身内容。
+
+    def _att_mount_sig(self):
+        return tuple((k, tuple(self.kb._mount_names(a)))
+                     for k, a in self.kb.assets.items()
+                     if a.get('table') == 'note')
 
     def build(self):
         th = self.theme
@@ -22,7 +30,7 @@ class AttachPage(Page):
         from .filter_bar import FilterBar
         bar_holder = tk.Frame(self, bg=th.bg)
         bar_holder.pack(fill='x', padx=S24, pady=(S8, 0))
-        self.cat_bar = FilterBar(bar_holder, self, full=False)
+        self.cat_bar = FilterBar(bar_holder, self, full=True)
         self.cat_bar.pack(fill='x')
 
         wrap = tk.Frame(self, bg=th.bg)
@@ -38,16 +46,12 @@ class AttachPage(Page):
                   fg=th.accent, font=(FONT, F10), cursor='hand2',
                   command=self._add).pack(side='right')
 
-        label(wrap, '所有素材上挂的文件都在这里。双击打开。',
+        label(wrap, '集中查看已添加的附件。双击查看详情与打开文件。',
               th, size=F10).pack(anchor='w', pady=(4, 8))
 
-        # 「只看无关联」开关
-        self.alone_only = tk.BooleanVar(value=False)
-        cb = tk.Checkbutton(wrap, text='只看无关联', variable=self.alone_only,
-                            command=self.refresh, bg=th.bg, fg=th.muted,
-                            font=(FONT, 9), activebackground=th.bg,
-                            selectcolor='#ffffff', bd=0, cursor='hand2')
-        cb.pack(anchor='w', pady=(0, S8))
+        # 附件页按挂载状态重绘，不沿用单看素材数量的缓存签名。
+        self._sig_attach = None
+        # 不再提供「只看未挂载」开关；显示全部符合筛选条件的附件。
 
         # 列表容器
         self.list_box = tk.Frame(wrap, bg=th.bg)
@@ -83,16 +87,12 @@ class AttachPage(Page):
         # 标签筛选：只留通过当前条件的
         items = [a for a in items if self._passes(a['key'])]
 
-        # 只看无关联
-        if getattr(self, 'alone_only', None) and self.alone_only.get():
-            items = [a for a in items if not self.kb.rel.get(a['key'])]
-
         self.count_lbl.configure(text='%d 个' % len(items))
 
         if not items:
             label(self.list_box, '没有符合条件的附件', th, size=F10).pack(
                 anchor='w', pady=S16)
-            label(self.list_box, '换一下筛选条件，或者在笔记/日程等素材里'
+            label(self.list_box, '换一下筛选条件，或者在笔记里'
                                  '点「+ 添加附件」。',
                   th, size=F9).pack(anchor='w')
             return
@@ -119,10 +119,10 @@ class AttachPage(Page):
                      fg=th.muted, font=(FONT, F9)).pack(
                 side='right', padx=(0, 10))
 
-            # 打开
+            # 双击打开详情；右键菜单
             for w in (row,) + tuple(row.winfo_children()):
                 w.bind('<Double-Button-1>',
-                       lambda e, full=a['full']: self._open(full))
+                       lambda e, k=a['key']: self.app.open_detail(k))
                 w.bind('<Button-3>',
                        lambda e, k=a['key']: self._row_menu(k, e))
 
@@ -151,6 +151,7 @@ class AttachPage(Page):
             return
         self.kb.delete_attachment(key[1])
         self.kb.reload()
+        self.app._filter_cache = {}
         self.app.refresh()
 
     @staticmethod

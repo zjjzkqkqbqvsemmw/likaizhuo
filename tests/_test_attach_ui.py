@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """测试附件 UI 流程"""
 import os
 import shutil
@@ -46,7 +46,10 @@ for _ in range(6):
     root.update()
 d.name_var.set('带附件的笔记')
 d.text.insert('1.0', '正文内容')
-d._pending_att = [src]
+# 新流程：先把文件加入附件库，再记下它的 key
+_att_key = app.kb.add_attachment(None, src)
+app.kb.reload()
+d._pending_att_keys = {_att_key} if _att_key else set()
 d.save()
 for _ in range(8):
     root.update()

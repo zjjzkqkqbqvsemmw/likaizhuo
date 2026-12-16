@@ -44,6 +44,9 @@ class ModeDialog(Dialog):
             scrollregion=self.canvas.bbox('all')))
         self.canvas.bind('<Configure>', lambda e: self.canvas.itemconfigure(
             win, width=e.width))
+        # 模式列表行 / 列表本身上的滚轮都能滚（全局滚轮路由）。
+        self.canvas._wheel_canvas = self.canvas
+        self.list_area._wheel_canvas = self.canvas
 
         self.add_buttons([('关闭', self.close, OUTLINE)])
         self.refresh_list()

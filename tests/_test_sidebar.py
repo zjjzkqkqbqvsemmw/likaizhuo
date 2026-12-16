@@ -1,6 +1,7 @@
 ﻿# -*- coding: utf-8 -*-
 """测试侧边栏导航：六个页面切换、数量显示、页面独立"""
 import os
+import shutil
 import sys
 
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
@@ -23,7 +24,16 @@ def check(label, got, want):
 
 
 root = kb_gui.create_root()
-app = kb_gui.App(root)
+_fixture = os.path.join(HERE, '_kb_tmp', 'fixture_data')
+shutil.rmtree(_fixture, ignore_errors=True)
+os.makedirs(_fixture, exist_ok=True)
+app = kb_gui.App(root, _fixture)
+import kb_seed as _seed_mod
+_seed_mod.bootstrap(app.kb)
+app.kb.reload()
+app.s.switch_mode(app.kb.mode_list()[0]['id'])
+app.refresh()
+
 root.update()
 
 check('启动在首页', app.current_page, 'home')

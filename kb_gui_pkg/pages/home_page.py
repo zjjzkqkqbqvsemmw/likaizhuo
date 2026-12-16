@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """首页：按「时间 + 行动」排序
 
     今天要做     今天到期的日程（最紧急）
@@ -9,10 +9,10 @@
 import datetime
 import tkinter as tk
 
-from ..theme import (FONT, F9, F10, F11, F14,
+from ..theme import (tb, FONT, F9, F10, F11, F14,
                      TYPE_ICON, TYPE_SOFT, TYPE_TEXT, ALL_TABLES,
                      TABLE_LABEL, S4, S8, S12, S16, S24,
-                     label, clear)
+                     label, clear, OUTLINE)
 from .base import Page
 from .filter_bar import FilterBar
 from kb_core import (T_ITEM, T_NOTE, T_SCHEDULE, T_EXPERIENCE, T_RUN,
@@ -75,11 +75,28 @@ class HomePage(Page):
         self.box = tk.Frame(top, bg=th.bg)
         self.box.pack(fill='x', padx=S24, pady=(S16, S8))
 
-        # 问候
-        self.welcome = label(self.box, '', th, bold=True, size=F14)
-        self.welcome.pack(anchor='w')
+        # 问候 + 对话按钮
+        top_row = tk.Frame(self.box, bg=th.bg)
+        top_row.pack(fill='x')
+        self.welcome = label(top_row, '', th, bold=True, size=F14)
+        self.welcome.pack(side='left')
+        tb.Button(top_row, text='🤖 DeepSeek Harness', bootstyle=OUTLINE,
+                  command=self._open_cherry,
+                  cursor='hand2').pack(side='right')
         self.sub = label(self.box, '', th, size=F10)
         self.sub.pack(anchor='w', pady=(2, S12))
+
+        # 库为空时的提示：生成演示数据
+        self._empty_box = tk.Frame(self.box, bg=th.bg)
+        eb = self._empty_box
+        label(eb, '还没有任何素材。', th, size=F10).pack(anchor='w')
+        row = tk.Frame(eb, bg=th.bg)
+        row.pack(anchor='w', pady=(6, 0))
+        tb.Button(row, text='生成演示数据', bootstyle=OUTLINE,
+                  command=self._make_demo,
+                  cursor='hand2').pack(side='left')
+        label(row, '会创建两个模式、六类示例素材和它们之间的关联',
+              th, size=F9).pack(side='left', padx=(10, 0))
 
         # 五类统计卡片
         self.stats_row = tk.Frame(self.box, bg=th.bg)
@@ -88,7 +105,7 @@ class HomePage(Page):
         # 筛选栏
         self.filter_holder = tk.Frame(self.box, bg=th.bg)
         self.filter_holder.pack(fill='x', pady=(0, S8))
-        self.cat_bar = FilterBar(self.filter_holder, self, full=False)
+        self.cat_bar = FilterBar(self.filter_holder, self, full=True)
         self.cat_bar.pack(fill='x')
 
         # ===== 今天要做（占剩余空间一半）=====
@@ -148,9 +165,258 @@ class HomePage(Page):
         else:
             self.sub.configure(text='共 %d 条素材' % total, fg=th.muted)
 
+        # 导航及页脚计数也随刷新（不依赖本次手写清缓存或另一个刷新入口）。
+        render_nav = getattr(self.app, '_render_nav', None)
+        if render_nav is not None:
+            render_nav()
         self._render_stats(counts)
         self._render_today(now)
         self._render_next(now)
+        self._render_empty_hint(total)
+
+    def _render_empty_hint(self, total):
+        """库是空的时候，显示「生成演示数据」的入口。"""
+        box = getattr(self, '_empty_box', None)
+        if box is None:
+            return
+        if total > 0:
+            try:
+                box.pack_forget()
+            except Exception:
+                pass
+            return
+        try:
+            box.pack(fill='x', pady=(0, 12), after=self.sub)
+        except Exception:
+            pass
+
+    # ---------- 对话：打开 Cherry Studio ----------
+    def _open_cherry(self):
+        """打开 DeepSeek Harness（它已经连好知识库了）。"""
+        import os
+        import subprocess
+        from tkinter import messagebox
+
+        card = self._dsh_card()
+
+        if self._dsh_exe() is None:
+            self._show_copy_dialog('连 DeepSeek Harness', card, None)
+            return
+
+        def after_ok():
+            try:
+                exe = self._dsh_exe()
+                subprocess.Popen([exe], cwd=os.path.dirname(exe),
+                                 creationflags=getattr(
+                                     subprocess, 'DETACHED_PROCESS', 0))
+            except Exception as e:
+                messagebox.showerror('打开失败', str(e),
+                                     parent=self.app.root)
+
+        self._show_copy_dialog('连 DeepSeek Harness', card, after_ok)
+
+    def _dsh_exe(self):
+        """找 DeepSeek Harness 的程序。"""
+        import os
+        cands = [
+            r'D:\deepseek\DeepSeek Harness.exe',
+        ]
+        for key in ('LOCALAPPDATA', 'APPDATA', 'ProgramFiles'):
+            d = os.environ.get(key)
+            if d:
+                cands.append(os.path.join(d, 'DeepSeek Harness',
+                                          'DeepSeek Harness.exe'))
+                cands.append(os.path.join(d, 'DeepSeekHarness',
+                                          'DeepSeek Harness.exe'))
+        for c in cands:
+            if c and os.path.exists(c):
+                return c
+        return None
+
+    def _dsh_card(self):
+        """DeepSeek Harness 的接入说明（可复制）。"""
+        mcp = self._mcp_path() or '知识库_mcp.exe（在安装目录里）'
+        return (
+            'DeepSeek Harness 已经通过官方 MCP 客户端连上知识库了。\n'
+            '在这个对话里可以直接说：\n'
+            '\n'
+            '  知识库里有多少素材\n'
+            '  帮我搜一下关于装修的笔记\n'
+            '  记一下：明天下午三点拿体检报告\n'
+            '\n'
+            '─────────────────────────────\n'
+            '如果还没连上，检查这个配置文件：\n'
+            '\n'
+            '  %%USERPROFILE%%\\.dsh\\profiles\\desktop\\cordis.patch.yml\n'
+            '\n'
+            '里面要有这一段：\n'
+            '\n'
+            '- id: mcp-knowledge\n'
+            '  name: "@deepseek-ai/dsh-mcp-client"\n'
+            '  config:\n'
+            '    serverName: knowledge\n'
+            '    transport: stdio\n'
+            '    command: %s\n'
+            '    args: []\n'
+            '\n'
+            '加完重启 DeepSeek Harness。\n'
+            '\n'
+            '模型能看到的工具名：\n'
+            '  mcp__knowledge__kb_stats\n'
+            '  mcp__knowledge__kb_search\n'
+            '  mcp__knowledge__kb_list\n'
+            '  mcp__knowledge__kb_get\n'
+            '  mcp__knowledge__kb_add\n'
+            '  mcp__knowledge__kb_remember\n'
+            % mcp)
+
+    def _ensure_ollama(self):
+        """Ollama 没在跑就启动它。"""
+        import os
+        import subprocess
+        import threading
+        import time
+        import urllib.request
+
+        def alive():
+            try:
+                with urllib.request.urlopen(
+                        'http://127.0.0.1:11434/api/tags', timeout=2) as r:
+                    return bool(r.read())
+            except Exception:
+                return False
+
+        if alive():
+            return
+
+        # 找 ollama app.exe
+        cands = [
+            os.path.join(os.environ.get('LOCALAPPDATA', ''),
+                         'Programs', 'Ollama', 'ollama app.exe'),
+            os.path.join(os.environ.get('ProgramFiles', ''),
+                         'Ollama', 'ollama app.exe'),
+        ]
+        app = next((p for p in cands if p and os.path.exists(p)), None)
+        if app is None:
+            return
+        try:
+            subprocess.Popen([app],
+                             creationflags=getattr(
+                                 subprocess, 'DETACHED_PROCESS', 0))
+        except Exception:
+            return
+
+        # 后台等它起来（最多 15 秒），不阻塞界面
+        def wait():
+            for _ in range(30):
+                time.sleep(0.5)
+                if alive():
+                    return
+        threading.Thread(target=wait, daemon=True).start()
+
+    def _show_copy_dialog(self, title, text, on_ok):
+        """带「复制全部」按钮的说明窗。"""
+        import tkinter as tk
+        from ..theme import FONT, F9, F10, F11, OUTLINE, PRIMARY
+
+        th = self.theme
+        win = tk.Toplevel(self.app.root)
+        win.title(title)
+        win.geometry('720x680')
+        win.transient(self.app.root)
+        win.configure(bg=th.bg)
+
+        tk.Label(win, text=title, bg=th.bg, fg=th.fg,
+                 font=(FONT, F11, 'bold')).pack(anchor='w', padx=16,
+                                                pady=(14, 6))
+
+        holder = tk.Frame(win, bg=th.bg)
+        holder.pack(fill='both', expand=True, padx=16)
+
+        txt = tk.Text(holder, wrap='word', font=(FONT, F9), bg='#ffffff',
+                      fg=th.fg, relief='flat', padx=10, pady=8,
+                      highlightthickness=1, highlightbackground=th.line)
+        sb = tk.Scrollbar(holder, command=txt.yview)
+        txt.configure(yscrollcommand=sb.set)
+        txt.pack(side='left', fill='both', expand=True)
+        sb.pack(side='right', fill='y')
+        txt.insert('1.0', text)
+        txt.configure(state='normal')
+
+        btns = tk.Frame(win, bg=th.bg)
+        btns.pack(fill='x', padx=16, pady=12)
+
+        def copy_all():
+            try:
+                win.clipboard_clear()
+                win.clipboard_append(text)
+                hint.configure(text='已复制到剪贴板')
+            except Exception:
+                pass
+
+        hint = tk.Label(btns, text='', bg=th.bg, fg='#12864a',
+                        font=(FONT, F9))
+        hint.pack(side='left')
+
+        def ok():
+            win.destroy()
+            if on_ok:
+                on_ok()
+
+        tb.Button(btns, text='取消', bootstyle=OUTLINE,
+                  command=win.destroy, cursor='hand2').pack(side='right')
+        tb.Button(btns, text='确定并打开', bootstyle=PRIMARY,
+                  command=ok, cursor='hand2').pack(side='right', padx=(0, 6))
+        tb.Button(btns, text='复制全部', bootstyle=OUTLINE,
+                  command=copy_all, cursor='hand2').pack(side='right',
+                                                        padx=(0, 6))
+
+        win.grab_set()
+
+    def _mcp_path(self):
+        """找出 知识库_mcp.exe 的位置。"""
+        import os
+        import sys
+        # 打包后：exe 旁边
+        if getattr(sys, 'frozen', False):
+            d = os.path.dirname(sys.executable)
+            p = os.path.join(d, '知识库_mcp.exe')
+            if os.path.exists(p):
+                return p
+        # 安装目录
+        local = os.environ.get('LOCALAPPDATA', '')
+        if local:
+            p = os.path.join(local, 'Programs', '知识库', '知识库_mcp.exe')
+            if os.path.exists(p):
+                return p
+        # 源码目录
+        d = os.path.dirname(os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__))))
+        p = os.path.join(d, 'kb_mcp_server.py')
+        if os.path.exists(p):
+            return 'python %s' % p
+        return ''
+
+    def _make_demo(self):
+        """生成演示数据：两个模式 + 六类示例 + 关联。"""
+        from tkinter import messagebox
+        if self.kb.assets:
+            messagebox.showinfo('提示', '库里已经有素材了', parent=self.app.root)
+            return
+        if not messagebox.askyesno(
+                '生成演示数据',
+                '会创建两个模式、六类示例素材和它们之间的关联。\n\n继续吗？',
+                parent=self.app.root):
+            return
+        try:
+            import kb_seed
+            kb_seed.bootstrap(self.kb)
+            self.kb.reload()
+            self.app.switch_mode(self.kb.mode_list()[0]['id'])
+            self.app.refresh()
+            messagebox.showinfo('完成', '演示数据已生成。', parent=self.app.root)
+        except Exception as e:
+            messagebox.showerror('生成失败', str(e), parent=self.app.root)
 
     def _schedules(self):
         """取所有日程（遵守筛选），返回 [(dt, asset)] 按时间升序。"""
@@ -191,12 +457,6 @@ class HomePage(Page):
         today = now.date()
         items = [(dt, a) for dt, a in self._schedules() if dt.date() == today]
 
-        # 内容没变就跳过重建
-        sig = (tuple((d.isoformat(), a.get('name','')) for d, a in items),
-               getattr(self, '_page_today', 1))
-        if not self._sig_changed('today', sig):
-            return
-
         clear(self.today_box)
         if not items:
             label(self.today_box, '今天没有安排', th, size=F9).pack(
@@ -210,12 +470,6 @@ class HomePage(Page):
         limit = today + datetime.timedelta(days=30)
         items = [(dt, a) for dt, a in self._schedules()
                  if today < dt.date() <= limit]
-
-        # 内容没变就跳过重建
-        sig = (tuple((d.isoformat(), a.get('name','')) for d, a in items),
-               getattr(self, '_page_next', 1))
-        if not self._sig_changed('next', sig):
-            return
 
         clear(self.next_box)
         if not items:
